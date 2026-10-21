@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+tests/synthetic/run/
+index/library_index.json
+library/*.xlsx
+~$*

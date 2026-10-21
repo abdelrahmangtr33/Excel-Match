@@ -1,0 +1,256 @@
+"""Deterministic fill engine.
+
+CLI:  python scripts/fill_engine.py <target.xlsx> [--building X] [--zone Y] [--room Z]
+Also importable: run(...) -> report dict (used by app.py and selftest.py).
+
+Reads ONLY the precomputed index — never the library workbooks.
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import matchers
+import validate as validate_mod
+import workbook_io as wio
+
+SKILL_DIR = Path(__file__).resolve().parent.parent
+INDEX_PATH = SKILL_DIR / "index" / "library_index.json"
+
+INSTANCE_NA_OK = {"ama_bim_tag", "ama_asset_code"}
+
+
+def load_index(index_path=INDEX_PATH):
+    if not index_path.exists():
+        raise SystemExit(
+            "الفهرس مش موجود. شغّل الأول:\n  python scripts/onboard_library.py")
+    return json.loads(index_path.read_text(encoding="utf-8"))
+
+
+def _target_value(row_values, letter):
+    return row_values.get(letter)
+
+
+def fill_sheet(ws, index, building, zone, room, report):
+    header_row = wio.detect_header_row(ws)
+    if header_row is None:
+        report["sheets_skipped"].append({"sheet": ws.title, "reason": "no header row found"})
+        return []
+    headers = wio.read_headers(ws, header_row)
+    mapping, unmapped = wio.map_columns(headers, list(index["columns"].keys()))
+    report["unmapped_columns"].extend(
+        {"sheet": ws.title, "column": h} for h in unmapped)
+
+    fam_letter = next((l for l, h in headers.items()
+                       if wio.column_role(h) == "family_and_type"), None)
+    if fam_letter is None:
+        report["sheets_skipped"].append({"sheet": ws.title, "reason": "no Family and Type column"})
+        return []
+    elem_letter = next((l for l, h in headers.items()
+                        if wio.column_role(h) == "element_id"), None)
+
+    const_letters = {l: mapping[l] for l in headers
+                     if l in mapping and mapping[l] in index["constants"]}
+    building_letters = {l: wio.column_role(headers[l]) for l in headers
+                        if wio.column_role(headers[l]) in ("building_code", "zone", "room")}
+    skip_cells = wio.merged_non_anchor_cells(ws)
+
+    results = []
+    for row in wio.data_rows(ws, header_row):
+        fam_val = wio.get_cell(ws, row, fam_letter)
+        if fam_val in (None, ""):
+            continue
+
+        res = {"sheet": ws.title, "row": row, "family": str(fam_val).strip(),
+               "tier": None, "record_id": None, "score": None,
+               "candidates": [], "filled": {}, "generated": {}, "notes": []}
+
+        # Constants land on EVERY row, matched or not.
+        for letter, lib_header in const_letters.items():
+            wio.write_cell(ws, row, letter, index["constants"][lib_header], skip_cells)
+
+        # Building fields come only from the caller, never from the library.
+        building_inputs = {"building_code": building, "zone": zone, "room": room}
+        for letter, role in building_letters.items():
+            if building_inputs[role]:
+                wio.write_cell(ws, row, letter, building_inputs[role], skip_cells)
+            else:
+                res["notes"].append(f"blank: {headers[letter]} (not provided)")
+
+        scored = matchers.classify(fam_val, index["families"])
+        tier, chosen = matchers.decide(scored)
+        res["tier"] = tier
+        res["score"] = scored[0][1] if scored else 0.0
+        res["candidates"] = [
+            {"family": index["families"][rid]["family_and_type_raw"], "score": s}
+            for rid, s in scored[:3]]
+
+        if tier in ("HIGH", "MEDIUM"):
+            rec = index["families"][chosen]
+            res["record_id"] = chosen
+            for letter, t_head in headers.items():
+                if letter not in mapping:
+                    continue
+                lib_header = mapping[letter]
+                role = wio.column_role(t_head)
+                if role in ("guid", "element_id", "category", "family_and_type",
+                            "building_code", "zone", "room"):
+                    continue
+                if lib_header in index["constants"]:
+                    continue
+                if role in INSTANCE_NA_OK:
+                    # Instance-specific: only a proven N/A pattern is safe to copy.
+                    if str(rec["values"].get(lib_header, "")).strip().upper() == "N/A":
+                        if wio.write_cell(ws, row, letter, "N/A", skip_cells):
+                            res["filled"][t_head] = "N/A"
+                    else:
+                        res["notes"].append(f"blank: {t_head} (instance-specific, no verified pattern)")
+                    continue
+                if lib_header in rec["values"]:
+                    val = rec["values"][lib_header]
+                    if wio.write_cell(ws, row, letter, val, skip_cells):
+                        res["filled"][t_head] = val
+
+            # AMA_ElementID is generated, never copied.
+            ama_letter = next((l for l, h in headers.items()
+                               if wio.column_role(h) == "ama_element_id"), None)
+            if ama_letter:
+                target_elem = wio.get_cell(ws, row, elem_letter) if elem_letter else None
+                if rec.get("prefix") and target_elem not in (None, ""):
+                    generated = f"SPW-{rec['prefix']}-{target_elem}"
+                    if wio.write_cell(ws, row, ama_letter, generated, skip_cells):
+                        res["generated"]["AMA_ElementID"] = generated
+                else:
+                    res["notes"].append("blank: AMA_ElementID (no verified prefix or no Element ID)")
+        results.append(res)
+    return results
+
+
+def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
+        index_path=None):
+    target_path = Path(target_path)
+    index = load_index(Path(index_path) if index_path
+                       else Path(skill_dir) / "index" / "library_index.json")
+
+    report = {"target": str(target_path), "rows": 0, "high": 0, "medium": 0,
+              "ambiguous": 0, "no_match": 0, "constants": index["constants"],
+              "unmapped_columns": [], "sheets_skipped": [],
+              "results": [], "validation_errors": []}
+
+    wb = load_workbook(target_path)
+    for ws in wb.worksheets:
+        if ws.sheet_state != "visible":
+            continue
+        report["results"].extend(fill_sheet(ws, index, building, zone, room, report))
+
+    for res in report["results"]:
+        report["rows"] += 1
+        key = {"HIGH": "high", "MEDIUM": "medium",
+               "AMBIGUOUS": "ambiguous", "NO_MATCH": "no_match"}[res["tier"]]
+        report[key] += 1
+
+    out_path = target_path.with_name(target_path.stem + "_filled.xlsx")
+    try:
+        wb.save(out_path)
+    except PermissionError:
+        out_dir = target_path.parent / "outputs"
+        out_dir.mkdir(exist_ok=True)
+        out_path = out_dir / out_path.name
+        wb.save(out_path)
+    wb.close()
+    report["output"] = str(out_path)
+
+    errors = validate_mod.validate(target_path, out_path, index, report["results"])
+    report["validation_errors"] = errors
+
+    report_json = out_path.with_suffix(".report.json")
+    report_json.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str),
+                           encoding="utf-8")
+    report_txt = out_path.with_suffix(".report.txt")
+    report_txt.write_text(render_report(report), encoding="utf-8")
+    report["report_json"] = str(report_json)
+    report["report_txt"] = str(report_txt)
+    return report
+
+
+def render_report(report):
+    lines = []
+    lines.append("تقرير التعبئة")
+    lines.append("=" * 50)
+    lines.append(f"إجمالي الصفوف: {report['rows']}")
+    lines.append(f"اتملت بثقة عالية: {report['high']}")
+    lines.append(f"اتملت بثقة متوسطة: {report['medium']}")
+    lines.append(f"غامض (اتساب فاضي): {report['ambiguous']}")
+    lines.append(f"غير موجود (اتساب فاضي): {report['no_match']}")
+    if report["constants"]:
+        lines.append("")
+        lines.append("الأعمدة ثابتة القيمة (اتطبقت على كل الصفوف):")
+        for h, v in report["constants"].items():
+            lines.append(f"  {h} = {v}")
+    medium_rows = [r for r in report["results"] if r["tier"] == "MEDIUM"]
+    if medium_rows:
+        lines.append("")
+        lines.append("صفوف اتملت بثقة متوسطة — راجعها:")
+        for r in medium_rows:
+            lines.append(f"  {r['sheet']} صف {r['row']}: {r['family']} "
+                         f"(درجة {r['score']})")
+    amb_rows = [r for r in report["results"] if r["tier"] == "AMBIGUOUS"]
+    if amb_rows:
+        lines.append("")
+        lines.append("صفوف غامضة — محتاجة قرارك:")
+        for r in amb_rows:
+            lines.append(f"  {r['sheet']} صف {r['row']}: {r['family']}")
+            for c in r["candidates"]:
+                lines.append(f"      مرشح: {c['family']} (درجة {c['score']})")
+    nm_rows = [r for r in report["results"] if r["tier"] == "NO_MATCH"]
+    if nm_rows:
+        lines.append("")
+        lines.append("صفوف غير موجودة في المكتبة:")
+        for r in nm_rows:
+            lines.append(f"  {r['sheet']} صف {r['row']}: {r['family']}")
+    noted = [n for r in report["results"] for n in r["notes"]]
+    if noted:
+        lines.append("")
+        lines.append("حقول اتسابت فاضية:")
+        for n in sorted(set(noted)):
+            lines.append(f"  {n}")
+    if report["unmapped_columns"]:
+        lines.append("")
+        lines.append("أعمدة ملهاش مصدر موثوق (اتسابت زي ما هي):")
+        for u in report["unmapped_columns"]:
+            lines.append(f"  {u['sheet']}: {u['column']}")
+    if report["sheets_skipped"]:
+        lines.append("")
+        lines.append("أوراق اتخطت:")
+        for s in report["sheets_skipped"]:
+            lines.append(f"  {s['sheet']}: {s['reason']}")
+    lines.append("")
+    if report["validation_errors"]:
+        lines.append(f"التحقق فشل — {len(report['validation_errors'])} خطأ:")
+        for e in report["validation_errors"][:30]:
+            lines.append(f"  {e}")
+    else:
+        lines.append("التحقق: ناجح، كل الصفوف اتفحصت.")
+    lines.append("")
+    lines.append("الملف الناتج: " + report.get("output", ""))
+    return "\n".join(lines)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Fill an empty schedule from the stored library")
+    ap.add_argument("target")
+    ap.add_argument("--building", default=None)
+    ap.add_argument("--zone", default=None)
+    ap.add_argument("--room", default=None)
+    args = ap.parse_args()
+    report = run(args.target, building=args.building, zone=args.zone, room=args.room)
+    print(render_report(report))
+    sys.exit(1 if report["validation_errors"] else 0)
+
+
+if __name__ == "__main__":
+    main()
