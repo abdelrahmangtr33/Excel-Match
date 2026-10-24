@@ -4,3 +4,5 @@ tests/synthetic/run/
 index/library_index.json
 library/*.xlsx
 ~$*
+node_modules/
+web/node_modules/

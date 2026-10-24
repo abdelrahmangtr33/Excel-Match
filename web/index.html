@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>تعبئة الجداول من المكتبة</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+           background: #f4f6f8; color: #1c2b33; }
+    main { max-width: 780px; margin: 24px auto; padding: 0 16px; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    .sub { color: #5b6b73; font-size: 13px; margin-bottom: 20px; }
+    .card { background: #fff; border: 1px solid #e1e6ea; border-radius: 12px;
+            padding: 20px; margin-bottom: 16px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
+    input[type=text] { width: 100%; padding: 9px 10px; border: 1px solid #cfd8de;
+                       border-radius: 8px; font-size: 14px; direction: ltr; }
+    .file-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .file-name { font-size: 13px; color: #5b6b73; direction: ltr; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+    button { background: #0f6b5c; color: #fff; border: 0; border-radius: 8px;
+             padding: 11px 22px; font-size: 15px; cursor: pointer; margin-top: 16px; }
+    button.secondary { background: #37474f; }
+    button:disabled { background: #9fb3ad; cursor: wait; }
+    #status { font-size: 13px; margin-top: 10px; color: #5b6b73; }
+    #status.error { color: #b3261e; }
+    #status.ok { color: #0f6b5c; font-weight: 600; }
+    pre { white-space: pre-wrap; word-break: break-word; font-family: inherit;
+          font-size: 13px; line-height: 1.9; margin: 0; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>تعبئة الجداول من المكتبة</h1>
+    <div class="sub">اختار ملف الإكسل الفاضي، والتطبيق يعبيه من المكتبة المخزنة — من غير تخمين أي قيمة.</div>
+
+    <div class="card">
+      <div class="file-row">
+        <input type="file" id="file" accept=".xlsx,.xlsm">
+        <span class="file-name" id="fileName"></span>
+      </div>
+      <div class="grid">
+        <div>
+          <label for="building">كود المبنى (اختياري)</label>
+          <input type="text" id="building" placeholder="N3">
+        </div>
+        <div>
+          <label for="zone">الزون (اختياري)</label>
+          <input type="text" id="zone" placeholder="Zone-04">
+        </div>
+        <div>
+          <label for="room">الروم (اختياري)</label>
+          <input type="text" id="room">
+        </div>
+      </div>
+      <button id="fillBtn">عبّي الملف</button>
+      <div id="status"></div>
+    </div>
+
+    <div class="card hidden" id="resultCard">
+      <div class="file-row">
+        <button class="secondary" id="downloadBtn">نزّل الملف المملوء</button>
+        <button class="secondary" id="reportBtn">نزّل التقرير</button>
+      </div>
+      <pre id="report" style="margin-top:16px"></pre>
+    </div>
+  </main>
+
+  <script src="vendor/exceljs.min.js"></script>
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
