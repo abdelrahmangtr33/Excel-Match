@@ -1,3 +1,20 @@
 @echo off
 cd /d "%~dp0"
-python app.py
+
+set "PYEXE="
+if exist "C:\Python315\python.exe" set "PYEXE=C:\Python315\python.exe"
+if not defined PYEXE (
+  where python >nul 2>nul && set "PYEXE=python"
+)
+if not defined PYEXE (
+  echo Python is not installed or not on PATH.
+  pause
+  exit /b 1
+)
+
+"%PYEXE%" app.py
+if errorlevel 1 (
+  echo.
+  echo The app exited with an error. Read the message above.
+  pause
+)
