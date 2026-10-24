@@ -41,17 +41,24 @@ def header_first_line(value):
     return str(value).split("\n")[0].strip()
 
 
+def _is_metadata_cell(value):
+    """Row-1 cells in these exports hold per-column JSON, not headers."""
+    return str(value).lstrip().startswith("{")
+
+
 def detect_header_row(ws):
     """First row whose fill density matches the data that follows it."""
     best_row, best_count = 1, 0
     for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, MAX_HEADER_SCAN)):
-        count = sum(1 for c in row if c.value not in (None, ""))
+        count = sum(1 for c in row
+                    if c.value not in (None, "") and not _is_metadata_cell(c.value))
         if count > best_count:
             best_row, best_count = row[0].row, count
     if best_count == 0:
         return None
     for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, MAX_HEADER_SCAN)):
-        count = sum(1 for c in row if c.value not in (None, ""))
+        count = sum(1 for c in row
+                    if c.value not in (None, "") and not _is_metadata_cell(c.value))
         if count >= max(2, best_count * 0.5):
             return row[0].row
     return best_row
@@ -61,7 +68,7 @@ def read_headers(ws, header_row):
     """Map column letter -> first-line header text."""
     headers = {}
     for cell in ws[header_row]:
-        if cell.value not in (None, ""):
+        if cell.value not in (None, "") and not _is_metadata_cell(cell.value):
             headers[cell.column_letter] = header_first_line(cell.value)
     return headers
 

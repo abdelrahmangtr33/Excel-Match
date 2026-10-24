@@ -40,11 +40,15 @@ python scripts/fill_engine.py <target.xlsx> [--building X] [--zone Y] [--room Z]
   blank and lists them in the report. Do not block on questions.
 - HIGH matches are applied. MEDIUM matches are applied AND flagged in the
   report for review. AMBIGUOUS and NO_MATCH rows stay blank and are listed.
-- Constants (single-value library columns) are applied to EVERY row.
+- Neutral constants (N/A / Yes / No) are applied to EVERY row. Project-bound
+  constants (contract codes, level, zone, model numbers...) stay blank on new
+  files unless the user supplies them — the engine reports them.
 - Identifiers (`GUID`, `Element ID`, `Category`, `Family and Type`) are never
-  overwritten. `AMA_ElementID` is generated as `SPW-[verified prefix]-[target
-  Element ID]`. `AMA_BIM_Tag` / `AMA_AssetCode` are filled only with a proven
-  `N/A` pattern, else left blank and reported.
+  overwritten. `AMA_BIM_Tag` is GENERATED as `[verified family head]-[target
+  Element ID]` (e.g. `SPW-CTK-2960268`) only when the library proves that
+  pattern for the matched family. `AMA_ElementID` (instance number) and
+  `AMA_Activity_ID` (project-embedded code) are never copied and stay blank.
+  `AMA_AssetCode` is filled only with a proven `N/A` pattern.
 - Output is saved next to the source as `<original name>_filled.xlsx`.
   Structure and formatting are preserved by construction (in-place edit).
 

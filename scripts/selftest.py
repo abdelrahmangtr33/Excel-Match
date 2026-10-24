@@ -2,8 +2,9 @@
 
 Covers: cross-prefix hanger match, ballvalve with code/size noise, the
 shared-boilerplate trap (Cap/Bend/Reducer), material conflict, duplicate
-cores (ambiguous), a medium-confidence fill, constants on every row,
-identifier preservation, and formatting preservation.
+cores (ambiguous), a medium-confidence fill, neutral vs project constants,
+sparse columns excluded from constants, verified tag generation into
+AMA_BIM_Tag, identifier preservation, and formatting preservation.
 
 Run:  python scripts/selftest.py
 Exit code 0 = all checks passed. Must pass after ANY change to matchers.py.
@@ -22,36 +23,37 @@ import onboard_library
 RUN_DIR = Path(__file__).resolve().parent.parent / "tests" / "synthetic" / "run"
 
 LIB_HEADERS = ["Family and Type", "Element ID", "Category", "Material",
-               "AMA_ElementID", "AMA_AssetCode", "AMA_AirSupplyValue",
-               "AMA_Activity_ID", "AMA_ContractCode", "AMA_ModelNumber"]
+               "AMA_BIM_Tag", "AMA_ElementID", "AMA_AssetCode",
+               "AMA_AirSupplyValue", "AMA_Activity_ID", "AMA_ContractCode",
+               "AMA_ModelNumber", "AMA_Planning_Zone",
+               "Classification.OmniClass.22.Number"]
+
+MODEL_NO = "1TB02017-017C51-ABT-N3-ZZ-MOD-SP-00001"
+
+
+def lib_row(fam, eid, cat, mat, tag_head, act, cls=None):
+    return [fam, eid, cat, mat, f"{tag_head}-{eid}", str(abs(hash(eid)) % 10**7),
+            "N/A", "N/A", act, "017C51", MODEL_NO, "Zone-04", cls]
+
 
 LIB_ROWS = [
-    ["AMA-SP-PS-Hange-Unistrut-Support: Hanger", "L1001", "Mechanical", "Steel",
-     "SPW-HS-1001", "N/A", "N/A", "ACT-10", "1TB.02017", "M-100"],
-    ["ABT_WF_PA_BallValve_PRAHER.0001: ME-PA-BallValve63mm", "L1002", "Plumbing", "Brass",
-     "SPW-PA-1002", "N/A", "N/A", "ACT-11", "1TB.02017", "M-200"],
-    ["AMA-PD-PC-Cap - PVC - Sch 40 - DWV: Standard", "L1003", "Plumbing", "PVC",
-     "SPW-PC-1003", "N/A", "N/A", "ACT-12", "1TB.02017", "M-300"],
-    ["AMA-PD-PC-Bend - PVC - Sch 40 - DWV: Standard", "L1004", "Plumbing", "PVC",
-     "SPW-PB-1004", "N/A", "N/A", "ACT-13", "1TB.02017", "M-301"],
-    ["AMA-PD-PC-Reducer - PVC - Sch 40 - DWV: Standard", "L1005", "Plumbing", "PVC",
-     "SPW-PR-1005", "N/A", "N/A", "ACT-14", "1TB.02017", "M-302"],
-    ["Floor Finish - Granite: Standard", "L1006", "Finishes", "Granite",
-     "SPW-FG-1006", "N/A", "N/A", "ACT-15", "1TB.02017", "M-400"],
-    ["Floor Finish - Marble: Standard", "L1007", "Finishes", "Marble",
-     "SPW-FM-1007", "N/A", "N/A", "ACT-16", "1TB.02017", "M-401"],
-    ["Duct Silencer - Rectangular - TypeA: Standard", "L1008", "Mechanical", "GI",
-     "SPW-DA-1008", "N/A", "N/A", "ACT-17", "1TB.02017", "M-500"],
-    ["Duct Silencer - Rectangular - TypeB: Standard", "L1009", "Mechanical", "GI",
-     "SPW-DB-1009", "N/A", "N/A", "ACT-18", "1TB.02017", "M-501"],
-    ["Air Diffuser - Square: Standard", "L1010", "Mechanical", "Aluminium",
-     "SPW-AD-1010", "N/A", "N/A", "ACT-19", "1TB.02017", "M-600"],
+    lib_row("AMA-SP-PS-Hange-Unistrut-Support: Hanger", "L1001", "Mechanical", "Steel", "SPW-HS", "ACT-10"),
+    lib_row("ABT_WF_PA_BallValve_PRAHER.0001: ME-PA-BallValve63mm", "L1002", "Plumbing", "Brass", "SPW-PA", "ACT-11", cls="22-22 05 23"),
+    lib_row("AMA-PD-PC-Cap - PVC - Sch 40 - DWV: Standard", "L1003", "Plumbing", "PVC", "SPW-PC", "ACT-12"),
+    lib_row("AMA-PD-PC-Bend - PVC - Sch 40 - DWV: Standard", "L1004", "Plumbing", "PVC", "SPW-PB", "ACT-13"),
+    lib_row("AMA-PD-PC-Reducer - PVC - Sch 40 - DWV: Standard", "L1005", "Plumbing", "PVC", "SPW-PR", "ACT-14"),
+    lib_row("Floor Finish - Granite: Standard", "L1006", "Finishes", "Granite", "SPW-FG", "ACT-15"),
+    lib_row("Floor Finish - Marble: Standard", "L1007", "Finishes", "Marble", "SPW-FM", "ACT-16"),
+    lib_row("Duct Silencer - Rectangular - TypeA: Standard", "L1008", "Mechanical", "GI", "SPW-DA", "ACT-17"),
+    lib_row("Duct Silencer - Rectangular - TypeB: Standard", "L1009", "Mechanical", "GI", "SPW-DB", "ACT-18"),
+    lib_row("Air Diffuser - Square: Standard", "L1010", "Mechanical", "Aluminium", "SPW-AD", "ACT-19"),
 ]
 
 # Target: shuffled column order, one extra column, AMA_ModelNumber missing.
 TGT_HEADERS = ["Element ID", "Family and Type", "Extra Notes", "Category",
-               "AMA_AirSupplyValue", "AMA_ElementID", "AMA_AssetCode",
-               "AMA_Activity_ID", "AMA_ContractCode"]
+               "AMA_AirSupplyValue", "AMA_BIM_Tag", "AMA_ElementID",
+               "AMA_AssetCode", "AMA_Activity_ID", "AMA_ContractCode",
+               "AMA_Planning_Zone"]
 
 TGT_ROWS = [
     ["T-001", "AMA-SP-PS-C-CLAMP: Hanger", None, "Mechanical"],
@@ -80,6 +82,7 @@ def build_library(path):
     wb = Workbook()
     ws = wb.active
     ws.title = "Schedule A"
+    ws.append(['{"meta":"json"}'] * len(LIB_HEADERS))  # metadata row like real exports
     ws.append(LIB_HEADERS)
     for row in LIB_ROWS:
         ws.append(row)
@@ -91,7 +94,7 @@ def build_target(path):
     wb = Workbook()
     ws = wb.active
     ws.title = "Target Sheet"
-    ws.merge_cells("A1:H1")
+    ws.merge_cells("A1:K1")
     ws["A1"] = "Project schedule — title row"
     ws.append(TGT_HEADERS)
     for row in TGT_ROWS:
@@ -120,21 +123,28 @@ def main():
             failures.append(name)
 
     index, conflicts = onboard_library.build_index(lib_dir, RUN_DIR / "index.json")
-    check("constant detected", index["constants"].get("AMA_AirSupplyValue") == "N/A",
+    check("neutral constant detected", index["constants"].get("AMA_AirSupplyValue") == "N/A",
           str(index["constants"]))
+    check("zone is project constant", index["project_constants"].get("AMA_Planning_Zone") == "Zone-04")
+    check("model number is project constant", index["project_constants"].get("AMA_ModelNumber") == MODEL_NO)
+    check("sparse column not constant",
+          "Classification.OmniClass.22.Number" not in index["constants"]
+          and "Classification.OmniClass.22.Number" not in index["project_constants"])
     check("material not constant", "Material" not in index["constants"])
     check("no value conflicts", not conflicts, str(conflicts[:3]))
-    check("duct core duplicated", "duct" in index["duplicate_cores"])
+    check("silencer core duplicated", "silencer" in index["duplicate_cores"])
 
     report = fill_engine.run(tgt_path, index_path=RUN_DIR / "index.json")
 
+    out_wb = load_workbook(report["output"])
+    ws = out_wb["Target Sheet"]
+
+    def col(name):
+        return TGT_HEADERS.index(name) + 1
+
     by_id = {}
     for res in report["results"]:
-        out_wb = load_workbook(report["output"])
-        ws = out_wb[res["sheet"]]
-        elem_col = TGT_HEADERS.index("Element ID") + 1
-        by_id[ws.cell(row=res["row"], column=elem_col).value] = res
-        out_wb.close()
+        by_id[ws.cell(row=res["row"], column=col("Element ID")).value] = res
 
     for tid, (tier, fam) in EXPECTED.items():
         res = by_id.get(tid)
@@ -146,33 +156,33 @@ def main():
               f"got {res['tier'] if res else None} -> "
               f"{index['families'].get(res['record_id'] or '', {}).get('family_and_type_raw') if res else None}")
 
-    out_wb = load_workbook(report["output"])
-    ws = out_wb["Target Sheet"]
-    const_col = TGT_HEADERS.index("AMA_AirSupplyValue") + 1
-    ama_col = TGT_HEADERS.index("AMA_ElementID") + 1
-    asset_col = TGT_HEADERS.index("AMA_AssetCode") + 1
-    act_col = TGT_HEADERS.index("AMA_Activity_ID") + 1
-
-    check("constants on all rows",
-          all(ws.cell(row=r["row"], column=const_col).value == "N/A"
-              for r in report["results"]))
     r1 = by_id["T-001"]
-    check("AMA_ElementID generated",
-          ws.cell(row=r1["row"], column=ama_col).value == "SPW-HS-T-001",
-          str(ws.cell(row=r1["row"], column=ama_col).value))
-    check("activity id copied for HIGH",
-          ws.cell(row=r1["row"], column=act_col).value == "ACT-10")
+    check("constants on all rows",
+          all(ws.cell(row=r["row"], column=col("AMA_AirSupplyValue")).value == "N/A"
+              for r in report["results"]))
+    check("tag generated in AMA_BIM_Tag",
+          ws.cell(row=r1["row"], column=col("AMA_BIM_Tag")).value == "SPW-HS-T-001",
+          str(ws.cell(row=r1["row"], column=col("AMA_BIM_Tag")).value))
+    check("AMA_ElementID left blank",
+          ws.cell(row=r1["row"], column=col("AMA_ElementID")).value in (None, ""))
+    check("activity id NOT copied (project-specific)",
+          ws.cell(row=r1["row"], column=col("AMA_Activity_ID")).value in (None, ""))
     check("asset code N/A for matched",
-          ws.cell(row=r1["row"], column=asset_col).value == "N/A")
+          ws.cell(row=r1["row"], column=col("AMA_AssetCode")).value == "N/A")
+    check("zone stays blank without user input",
+          ws.cell(row=r1["row"], column=col("AMA_Planning_Zone")).value in (None, ""))
+    check("contract code stays blank (project constant)",
+          ws.cell(row=r1["row"], column=col("AMA_ContractCode")).value in (None, ""))
+
     r5 = by_id["T-005"]
     check("NO_MATCH row has no family data",
-          ws.cell(row=r5["row"], column=act_col).value in (None, ""))
+          ws.cell(row=r5["row"], column=col("AMA_BIM_Tag")).value in (None, ""))
     r7 = by_id["T-007"]
     check("AMBIGUOUS row has no family data",
-          ws.cell(row=r7["row"], column=act_col).value in (None, ""))
+          ws.cell(row=r7["row"], column=col("AMA_BIM_Tag")).value in (None, ""))
     r8 = by_id["T-008"]
     check("MEDIUM row filled and flagged",
-          ws.cell(row=r8["row"], column=act_col).value == "ACT-19"
+          ws.cell(row=r8["row"], column=col("AMA_AssetCode")).value == "N/A"
           and report["medium"] == 1)
 
     check("identifiers unchanged",

@@ -21,7 +21,12 @@ import workbook_io as wio
 SKILL_DIR = Path(__file__).resolve().parent.parent
 INDEX_PATH = SKILL_DIR / "index" / "library_index.json"
 
-INSTANCE_NA_OK = {"ama_bim_tag", "ama_asset_code"}
+# ama_asset_code may be filled only with a proven all-N/A library pattern.
+INSTANCE_NA_OK = {"ama_asset_code"}
+# Instance numbers and project-embedded codes are never copied from a library
+# row into a different project.
+NEVER_FILL = {"ama_element_id": "رقم خاص بكل عنصر في ملفه الأصلي",
+              "ama_activity_id": "كود مرتبط بالمشروع الأصلي"}
 
 
 def load_index(index_path=INDEX_PATH):
@@ -55,6 +60,9 @@ def fill_sheet(ws, index, building, zone, room, report):
 
     const_letters = {l: mapping[l] for l in headers
                      if l in mapping and mapping[l] in index["constants"]}
+    project_const_letters = {l: mapping[l] for l in headers
+                             if l in mapping
+                             and mapping[l] in index.get("project_constants", {})}
     building_letters = {l: wio.column_role(headers[l]) for l in headers
                         if wio.column_role(headers[l]) in ("building_code", "zone", "room")}
     skip_cells = wio.merged_non_anchor_cells(ws)
@@ -69,7 +77,7 @@ def fill_sheet(ws, index, building, zone, room, report):
                "tier": None, "record_id": None, "score": None,
                "candidates": [], "filled": {}, "generated": {}, "notes": []}
 
-        # Constants land on EVERY row, matched or not.
+        # Neutral constants land on EVERY row, matched or not.
         for letter, lib_header in const_letters.items():
             wio.write_cell(ws, row, letter, index["constants"][lib_header], skip_cells)
 
@@ -80,6 +88,12 @@ def fill_sheet(ws, index, building, zone, room, report):
                 wio.write_cell(ws, row, letter, building_inputs[role], skip_cells)
             else:
                 res["notes"].append(f"blank: {headers[letter]} (not provided)")
+
+        # Project-bound constants stay blank on other projects unless they are
+        # building fields the caller just supplied.
+        for letter, lib_header in project_const_letters.items():
+            if letter not in building_letters:
+                res["notes"].append(f"blank: {lib_header} (project-specific value)")
 
         scored = matchers.classify(fam_val, index["families"])
         tier, chosen = matchers.decide(scored)
@@ -100,8 +114,14 @@ def fill_sheet(ws, index, building, zone, room, report):
                 if role in ("guid", "element_id", "category", "family_and_type",
                             "building_code", "zone", "room"):
                     continue
-                if lib_header in index["constants"]:
+                if lib_header in index["constants"] \
+                        or lib_header in index.get("project_constants", {}):
                     continue
+                if role in NEVER_FILL:
+                    res["notes"].append(f"blank: {t_head} ({NEVER_FILL[role]})")
+                    continue
+                if role == "ama_bim_tag":
+                    continue  # generated below, never copied
                 if role in INSTANCE_NA_OK:
                     # Instance-specific: only a proven N/A pattern is safe to copy.
                     if str(rec["values"].get(lib_header, "")).strip().upper() == "N/A":
@@ -115,17 +135,18 @@ def fill_sheet(ws, index, building, zone, room, report):
                     if wio.write_cell(ws, row, letter, val, skip_cells):
                         res["filled"][t_head] = val
 
-            # AMA_ElementID is generated, never copied.
-            ama_letter = next((l for l, h in headers.items()
-                               if wio.column_role(h) == "ama_element_id"), None)
-            if ama_letter:
+            # AMA_BIM_Tag is generated from the family's verified head plus the
+            # target's own Element ID — never copied from another element.
+            tag_letter = next((l for l, h in headers.items()
+                               if wio.column_role(h) == "ama_bim_tag"), None)
+            if tag_letter:
                 target_elem = wio.get_cell(ws, row, elem_letter) if elem_letter else None
-                if rec.get("prefix") and target_elem not in (None, ""):
-                    generated = f"SPW-{rec['prefix']}-{target_elem}"
-                    if wio.write_cell(ws, row, ama_letter, generated, skip_cells):
-                        res["generated"]["AMA_ElementID"] = generated
+                if rec.get("tag_head") and target_elem not in (None, ""):
+                    generated = f"{rec['tag_head']}-{target_elem}"
+                    if wio.write_cell(ws, row, tag_letter, generated, skip_cells):
+                        res["generated"]["AMA_BIM_Tag"] = generated
                 else:
-                    res["notes"].append("blank: AMA_ElementID (no verified prefix or no Element ID)")
+                    res["notes"].append("blank: AMA_BIM_Tag (no verified pattern or no Element ID)")
         results.append(res)
     return results
 

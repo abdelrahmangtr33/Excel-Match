@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workbook_io as wio
 
-ELEMENT_ID_RE = re.compile(r"^SPW-[A-Za-z0-9]+-.+")
+TAG_VALUE_RE = re.compile(r"^[A-Za-z]{2,4}(?:-[A-Za-z0-9]+)+-.+$")
 
 
 def _sheet_views(path):
@@ -53,8 +53,6 @@ def validate(original_path, output_path, index, fill_results):
         id_letters = {l: h for l, h in nheaders.items()
                       if wio.column_role(h) in ("guid", "element_id", "category", "family_and_type")}
         const_letters = {l: h for l, h in nheaders.items() if h in index["constants"]}
-        elem_letter = next((l for l, h in nheaders.items()
-                            if wio.column_role(h) == "ama_element_id"), None)
         asset_letter = next((l for l, h in nheaders.items()
                              if wio.column_role(h) == "ama_asset_code"), None)
 
@@ -91,11 +89,10 @@ def validate(original_path, output_path, index, fill_results):
             if res["tier"] in ("AMBIGUOUS", "NO_MATCH") and res["filled"]:
                 errors.append(f"{nws.title} row {row}: {res['tier']} row has filled values")
 
-            # 5) generated AMA_ElementID format
-            if elem_letter:
-                val = wio.get_cell(nws, row, elem_letter)
-                if val not in (None, "") and not ELEMENT_ID_RE.match(str(val)):
-                    errors.append(f"{nws.title} row {row}: bad AMA_ElementID {val!r}")
+            # 5) generated tags follow HEAD-<Element ID>
+            for h, val in res.get("generated", {}).items():
+                if not TAG_VALUE_RE.match(str(val)):
+                    errors.append(f"{nws.title} row {row}: bad generated {h} {val!r}")
 
             # 6) no duplicated segment in AMA_AssetCode (e.g. X.100-X.100)
             if asset_letter:

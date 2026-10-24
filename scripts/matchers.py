@@ -19,6 +19,7 @@ COMPONENT_LEXICON = {
     "coupling", "union", "flange", "strainer", "pump", "fan", "coil",
     "filter", "silencer", "trap", "outlet", "inlet", "flex", "connector",
     "sleeve", "anchor", "clamp", "bracket", "pipe", "duct", "fitting",
+    "tray",
 }
 
 # Materials that make two families DIFFERENT when both are present.
@@ -30,7 +31,8 @@ MATERIAL_LEXICON = {
 }
 
 # Type-part words that carry no distinguishing meaning.
-GENERIC_TYPE_WORDS = {"standard", "default", "typical", "normal", "type", "generic", "none"}
+GENERIC_TYPE_WORDS = {"standard", "default", "typical", "normal", "type", "generic",
+                      "none", "non", "essential", "radius", "model"}
 
 HIGH_THRESHOLD = 92.0
 MEDIUM_THRESHOLD = 78.0
@@ -38,6 +40,8 @@ AMBIGUOUS_GAP = 3.0
 
 # No leading \b: sizes are often glued to a word ("BallValve63mm").
 _SIZE_RE = re.compile(r"\d+(\.\d+)?\s*(mm|cm|m|in|inch|\"|dn)\b")
+# Unit-first nominal sizes: DN75, DN110...
+_SIZE_PREFIX_RE = re.compile(r"\b(mm|cm|in|inch|dn)\d+(\.\d+)?\b")
 _DOTTED_CODE_RE = re.compile(r"\b[a-z0-9]+\.\d+\b")
 _BARE_NUMBER_RE = re.compile(r"\b\d+(\.\d+)?\b")
 _COPY_SUFFIX_RE = re.compile(r"\s*(\(\d+\)|\s\d+)\s*$")
@@ -74,6 +78,7 @@ def clean_tokens(text):
     """Tokens with sizes, dotted codes, bare numbers and prefix chains removed."""
     s = normalize(text)
     s = _SIZE_RE.sub(" ", s)
+    s = _SIZE_PREFIX_RE.sub(" ", s)
     s = _DOTTED_CODE_RE.sub(" ", s)
     s = s.replace(".", " ")
     tokens = [t for t in re.split(r"[-\s]+", s) if t]
@@ -95,9 +100,11 @@ def material_key(text):
 
 
 def _pick_component(tokens):
-    for tok in tokens:
-        if canonical(tok) in COMPONENT_LEXICON:
-            return canonical(tok)
+    # The distinguishing noun usually sits at the END of the name:
+    # "CableTrayHorizontalBend" -> bend (not tray).
+    hits = [canonical(tok) for tok in tokens if canonical(tok) in COMPONENT_LEXICON]
+    if hits:
+        return hits[-1]
     longest = ""
     for tok in tokens:
         c = canonical(tok)
