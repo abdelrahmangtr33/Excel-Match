@@ -47,6 +47,10 @@ LIB_ROWS = [
     lib_row("Duct Silencer - Rectangular - TypeA: Standard", "L1008", "Mechanical", "GI", "SPW-DA", "ACT-17"),
     lib_row("Duct Silencer - Rectangular - TypeB: Standard", "L1009", "Mechanical", "GI", "SPW-DB", "ACT-18"),
     lib_row("Air Diffuser - Square: Standard", "L1010", "Mechanical", "Aluminium", "SPW-AD", "ACT-19"),
+    # Exact-match regression: shares the core "casework" with other families, so a
+    # perfect library match must still win instead of being called ambiguous.
+    lib_row("Casework 21: Casework 31", "L1011", "Finishes", "Wood", "SPW-CW", "ACT-20"),
+    lib_row("ABT_WF_CA_Casework 32: Casework 32", "L1012", "Finishes", "Wood", "SPW-CW", "ACT-21"),
 ]
 
 # Target: shuffled column order, one extra column, AMA_ModelNumber missing.
@@ -64,6 +68,7 @@ TGT_ROWS = [
     ["T-006", "AMA-PD-PC-Tee - PVC - Sch 40 - DWV: Standard", None, "Plumbing"],
     ["T-007", "Duct Silencer - Rectangular - TypeC: Standard", None, "Mechanical"],
     ["T-008", "Air Diffusor - Square: Standard", None, "Mechanical"],
+    ["T-009", "ABT_WF_CA_Casework 32: Casework 32", None, "Finishes"],
 ]
 
 EXPECTED = {
@@ -75,6 +80,7 @@ EXPECTED = {
     "T-006": ("NO_MATCH", None),
     "T-007": ("AMBIGUOUS", None),
     "T-008": ("MEDIUM", "Air Diffuser - Square: Standard"),
+    "T-009": ("HIGH", "ABT_WF_CA_Casework 32: Casework 32"),
 }
 
 

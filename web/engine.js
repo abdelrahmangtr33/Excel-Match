@@ -145,6 +145,8 @@
 
   function decide(scored) {
     if (!scored.length || scored[0][1] < MEDIUM_THRESHOLD) return ["NO_MATCH", null];
+    // An exact normalized match is unique, so it wins before the ambiguity check.
+    if (scored[0][1] >= 99.999) return ["HIGH", scored[0][0]];
     if (scored.length > 1 && scored[0][1] - scored[1][1] <= AMBIGUOUS_GAP
         && scored[1][1] >= MEDIUM_THRESHOLD) return ["AMBIGUOUS", null];
     if (scored[0][1] >= HIGH_THRESHOLD) return ["HIGH", scored[0][0]];

@@ -21,6 +21,7 @@ const EXPECTED = {
   "T-006": ["NO_MATCH", null],
   "T-007": ["AMBIGUOUS", null],
   "T-008": ["MEDIUM", "Air Diffuser - Square: Standard"],
+  "T-009": ["HIGH", "ABT_WF_CA_Casework 32: Casework 32"],
 };
 const TGT_HEADERS = ["Element ID", "Family and Type", "Extra Notes", "Category",
   "AMA_AirSupplyValue", "AMA_BIM_Tag", "AMA_ElementID",

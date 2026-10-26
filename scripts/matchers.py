@@ -179,9 +179,14 @@ def decide(scored):
     """Turn a ranked list into (tier, chosen_record_id).
 
     HIGH/MEDIUM are fillable; AMBIGUOUS and NO_MATCH stay blank.
+    An exact normalized match is unique by construction, so it wins before the
+    ambiguity check — otherwise every family sharing a generic core (casework,
+    floor, panel) would veto its own perfect match.
     """
     if not scored or scored[0][1] < MEDIUM_THRESHOLD:
         return "NO_MATCH", None
+    if scored[0][1] >= 99.999:
+        return "HIGH", scored[0][0]
     if len(scored) > 1 and scored[0][1] - scored[1][1] <= AMBIGUOUS_GAP \
             and scored[1][1] >= MEDIUM_THRESHOLD:
         return "AMBIGUOUS", None
