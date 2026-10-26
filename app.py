@@ -6,21 +6,28 @@
 
 import os
 import sys
+import traceback
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPalette
+from PyQt6.QtGui import QColor, QFont, QIcon, QPalette
 from PyQt6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
     QTextEdit, QVBoxLayout, QWidget,
 )
 
-SKILL_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(SKILL_DIR / "scripts"))
+# A frozen build reads the library index next to the .exe, not from the
+# temporary folder PyInstaller unpacks it into, and imports the bundled engine.
+if getattr(sys, "frozen", False):
+    SKILL_DIR = Path(sys.executable).resolve().parent
+else:
+    SKILL_DIR = Path(__file__).resolve().parent
+    sys.path.insert(0, str(SKILL_DIR / "scripts"))
 import fill_engine
 
 DATA_FONT = '"Cascadia Mono", Consolas, monospace'
+ICON_PATH = SKILL_DIR / "app_icon.ico"
 
 TIER_STYLE = {
     "HIGH": ("مؤكدة", "#0E6B5A", "#E3F1ED"),
@@ -88,6 +95,8 @@ class App(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Excel Fill — excel-match-v1")
+        if ICON_PATH.exists():
+            self.setWindowIcon(QIcon(str(ICON_PATH)))
         self.resize(960, 680)
         self.setAcceptDrops(True)
         self.output_path = None
@@ -315,13 +324,21 @@ class App(QWidget):
 
 
 def main():
-    app = QApplication(sys.argv)
-    app.setStyle("Fusion")
-    app.setStyleSheet(STYLE)
-    app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-    window = App()
-    window.show()
-    sys.exit(app.exec())
+    try:
+        app = QApplication(sys.argv)
+        app.setStyle("Fusion")
+        app.setStyleSheet(STYLE)
+        app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        window = App()
+        window.show()
+        sys.exit(app.exec())
+    except SystemExit:
+        raise
+    except Exception:
+        # A windowed .exe has no console; leave a readable trace beside it.
+        (SKILL_DIR / "excel_fill_error.log").write_text(traceback.format_exc(),
+                                                        encoding="utf-8")
+        raise
 
 
 if __name__ == "__main__":

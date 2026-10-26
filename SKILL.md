@@ -11,9 +11,18 @@ work; you run it and relay its report.
 
 ## The app (preferred)
 
-The user normally uses `app.py` directly (a small window: pick file, optional
-Building/Zone/Room, fill, report). Use this skill only when the user asks YOU
-to fill a file in chat.
+The user normally runs `ExcelFill.exe` (double-click, or the desktop shortcut
+**Excel Fill**): a window with file pick, optional Building/Zone/Room, fill, and
+a tier-badged result table. It must stay in this folder, next to `index/` and
+`library/`, because it reads the index from its own directory. Use this skill
+only when the user asks YOU to fill a file in chat.
+
+Rebuild the exe after any code change:
+
+```
+python -m PyInstaller --noconfirm --onefile --windowed --name ExcelFill --icon app_icon.ico --paths scripts --hidden-import fill_engine --hidden-import matchers --hidden-import workbook_io --hidden-import validate app.py
+copy /Y dist\ExcelFill.exe ExcelFill.exe
+```
 
 ## Token-minimal protocol (mandatory)
 

@@ -12,7 +12,9 @@ from pathlib import Path
 MASTER = Path(__file__).resolve().parent.parent
 RUNTIME = Path(r"C:\Users\BinTaleb\.qoder\skills\excel-match-v1")
 
-EXCLUDE_DIRS = {".git", "__pycache__", "run"}
+EXCLUDE_DIRS = {".git", "__pycache__", "run", "dist", "build", "node_modules",
+                ".qoder"}
+EXCLUDE_FILES = {"ExcelFill.exe"}
 EXCLUDE_SUFFIXES = {".pyc"}
 
 
@@ -21,6 +23,8 @@ def ignored(directory, names):
     for n in names:
         p = Path(directory) / n
         if n in EXCLUDE_DIRS and p.is_dir():
+            out.append(n)
+        elif n in EXCLUDE_FILES:
             out.append(n)
         elif p.suffix in EXCLUDE_SUFFIXES:
             out.append(n)

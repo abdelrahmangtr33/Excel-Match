@@ -6,3 +6,7 @@ library/*.xlsx
 ~$*
 node_modules/
 web/node_modules/
+build/
+dist/
+*.spec
+ExcelFill.exe
