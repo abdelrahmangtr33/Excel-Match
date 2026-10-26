@@ -1,115 +1,328 @@
-"""Excel Fill — نافذة التطبيق.
+"""Excel Fill — نافذة التطبيق (Qt).
 
-يشغّل محرك التعبئة الحتمي على ملف فاضي ويعرض التقرير.
-الملف الناتج يتحفظ جنب الملف الأصلي باسم <original>_filled.xlsx
+يشغّل محرك التعبئة الحتمي على ملف فاضي ويعرض نتيجة المطابقة في جدول.
+استدعاءات fill_engine نفسها زي الأول: run ثم render_report.
 """
 
 import os
 import sys
-import threading
-import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, scrolledtext, ttk
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QPalette
+from PyQt6.QtWidgets import (
+    QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
+    QTextEdit, QVBoxLayout, QWidget,
+)
 
 SKILL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
 import fill_engine
 
+DATA_FONT = '"Cascadia Mono", Consolas, monospace'
 
-class App(tk.Tk):
+TIER_STYLE = {
+    "HIGH": ("مؤكدة", "#0E6B5A", "#E3F1ED"),
+    "MEDIUM": ("متوسطة", "#8A5200", "#FBEEDB"),
+    "AMBIGUOUS": ("غامضة", "#8E2C1F", "#F9E5E2"),
+    "NO_MATCH": ("غير موجودة", "#445660", "#EBEFF1"),
+}
+
+STYLE = """
+QWidget { background: #EFF3F4; color: #16262E;
+          font-family: "Segoe UI Variable Text", "Segoe UI", Tahoma; font-size: 13px; }
+QLabel#title { font-size: 21px; font-weight: 700; }
+QLabel#subtitle { color: #5C7280; }
+QLabel#chipValue { font-family: %(data)s; font-size: 17px; font-weight: 600; }
+QLabel#chipKey { font-size: 10px; color: #6C838F; }
+QLabel#rule { background: #CBD8DC; max-height: 1px; border: none; }
+QLabel#status[state="ok"] { color: #0E6B5A; font-weight: 600; }
+QLabel#status[state="bad"] { color: #8E2C1F; font-weight: 600; }
+QFrame#panel, QFrame#chip { background: #FFFFFF; border: 1px solid #CBD8DC;
+                            border-radius: 3px; }
+QLineEdit { background: #FFFFFF; border: 1px solid #CBD8DC; border-radius: 3px;
+            padding: 7px 9px; }
+QLineEdit:focus { border: 1px solid #0E6B5A; }
+QLineEdit#path { font-family: %(data)s; }
+QPushButton { background: #16262E; color: #FFFFFF; border: none; border-radius: 3px;
+              padding: 10px 18px; font-weight: 600; }
+QPushButton:hover { background: #223A46; }
+QPushButton:disabled { background: #A9B8BF; }
+QPushButton#ghost { background: #FFFFFF; color: #16262E; border: 1px solid #CBD8DC;
+                    font-weight: 500; padding: 8px 14px; }
+QPushButton#ghost:hover { background: #E3EAEC; }
+QTableWidget { background: #FFFFFF; alternate-background-color: #F4F8F9;
+               border: 1px solid #CBD8DC; border-radius: 3px;
+               gridline-color: #E4EBED; font-family: %(data)s; }
+QHeaderView::section { background: #E4EBED; color: #40565F; border: none;
+                       padding: 6px 8px;
+                       font-family: "Segoe UI", Tahoma; font-weight: 600; }
+QTextEdit { background: #FFFFFF; border: 1px solid #CBD8DC; border-radius: 3px;
+            font-family: %(data)s; }
+""" % {"data": DATA_FONT}
+
+
+class FillWorker(QThread):
+    """Long work stays off the UI thread; results arrive through signals."""
+
+    done = pyqtSignal(dict)
+    failed = pyqtSignal(str)
+
+    def __init__(self, target, building, zone, room, parent=None):
+        super().__init__(parent)
+        self.args = (target, building, zone, room)
+
+    def run(self):
+        target, building, zone, room = self.args
+        try:
+            report = fill_engine.run(target, building=building, zone=zone, room=room,
+                                     skill_dir=SKILL_DIR)
+        except Exception as exc:
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+            return
+        self.done.emit(report)
+
+
+class App(QWidget):
     def __init__(self):
         super().__init__()
-        self.title("Excel Fill — excel-match-v1")
-        self.geometry("760x620")
+        self.setWindowTitle("Excel Fill — excel-match-v1")
+        self.resize(960, 680)
+        self.setAcceptDrops(True)
         self.output_path = None
+        self.worker = None
+        self.report = None
+        self._build_ui()
+        self._load_library_stats()
 
-        top = ttk.Frame(self, padding=10)
-        top.pack(fill="x")
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+        root.setSpacing(12)
+        root.setContentsMargins(20, 18, 20, 12)
 
-        ttk.Label(top, text="ملف الإكسل الفاضي:").grid(row=0, column=0, sticky="w")
-        self.file_var = tk.StringVar()
-        ttk.Entry(top, textvariable=self.file_var, width=60).grid(row=0, column=1, padx=5)
-        ttk.Button(top, text="اختار الملف", command=self.pick_file).grid(row=0, column=2)
+        title = QLabel("تعبئة الجداول من المكتبة")
+        title.setObjectName("title")
+        subtitle = QLabel("اختار الملف الفاضي — كل صف بيتطابق مع المكتبة، واللي ملهوش مصدر مؤكد بيتساب فاضي ومكتوب في التقرير.")
+        subtitle.setObjectName("subtitle")
+        subtitle.setWordWrap(True)
+        root.addWidget(title)
+        root.addWidget(subtitle)
 
-        ttk.Label(top, text="كود المبنى:").grid(row=1, column=0, sticky="w", pady=(8, 0))
-        self.building_var = tk.StringVar()
-        ttk.Entry(top, textvariable=self.building_var, width=20).grid(row=1, column=1, sticky="w", padx=5, pady=(8, 0))
-        ttk.Label(top, text="الزون:").grid(row=1, column=1, sticky="e", padx=(0, 220), pady=(8, 0))
-        self.zone_var = tk.StringVar()
-        ttk.Entry(top, textvariable=self.zone_var, width=20).grid(row=1, column=1, sticky="e", padx=(0, 0), pady=(8, 0))
+        chips_row = QHBoxLayout()
+        chips_row.setSpacing(10)
+        self.chips = {}
+        for key, caption in (("families", "عائلات"), ("constants", "ثوابت"),
+                             ("tags", "أنماط تاج")):
+            chip = QFrame()
+            chip.setObjectName("chip")
+            inner = QVBoxLayout(chip)
+            inner.setContentsMargins(12, 7, 12, 8)
+            inner.setSpacing(1)
+            value = QLabel("—")
+            value.setObjectName("chipValue")
+            label = QLabel(caption)
+            label.setObjectName("chipKey")
+            inner.addWidget(value)
+            inner.addWidget(label)
+            chips_row.addWidget(chip)
+            self.chips[caption] = value
+        chips_row.addStretch(1)
+        root.addLayout(chips_row)
 
-        ttk.Label(top, text="الروم:").grid(row=2, column=0, sticky="w", pady=(8, 0))
-        self.room_var = tk.StringVar()
-        ttk.Entry(top, textvariable=self.room_var, width=20).grid(row=2, column=1, sticky="w", padx=5, pady=(8, 0))
+        panel = QFrame()
+        panel.setObjectName("panel")
+        grid = QGridLayout(panel)
+        grid.setContentsMargins(14, 13, 14, 14)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(9)
 
-        btns = ttk.Frame(self, padding=(10, 0))
-        btns.pack(fill="x")
-        self.fill_btn = ttk.Button(btns, text="عبّي الملف", command=self.start_fill)
-        self.fill_btn.pack(side="left")
-        self.open_btn = ttk.Button(btns, text="افتح الملف الناتج",
-                                   command=self.open_output, state="disabled")
-        self.open_btn.pack(side="left", padx=8)
-        self.status_var = tk.StringVar(value="جاهز")
-        ttk.Label(btns, textvariable=self.status_var).pack(side="left", padx=10)
+        self.path = QLineEdit()
+        self.path.setObjectName("path")
+        self.path.setPlaceholderText("اسحب ملف .xlsx هنا، أو اضغط اختار ملف")
+        browse = QPushButton("اختار ملف")
+        browse.setObjectName("ghost")
+        browse.clicked.connect(self.pick_file)
+        grid.addWidget(self.path, 0, 0, 1, 3)
+        grid.addWidget(browse, 0, 3)
 
-        self.report_area = scrolledtext.ScrolledText(self, wrap="word", font=("Consolas", 10))
-        self.report_area.pack(fill="both", expand=True, padx=10, pady=10)
+        self.building = QLineEdit()
+        self.building.setPlaceholderText("N3")
+        self.zone = QLineEdit()
+        self.zone.setPlaceholderText("Zone-04")
+        self.room = QLineEdit()
+        self.room.setPlaceholderText("1201")
+        for col, (caption, edit) in enumerate((("كود المبنى", self.building),
+                                               ("الزون", self.zone),
+                                               ("الروم", self.room))):
+            grid.addWidget(QLabel(caption), 1, col)
+            grid.addWidget(edit, 2, col)
+        self.fill_btn = QPushButton("عبّي الملف")
+        self.fill_btn.clicked.connect(self.start_fill)
+        grid.addWidget(self.fill_btn, 2, 3)
+        root.addWidget(panel)
 
+        self.status = QLabel("جاهز.")
+        self.status.setObjectName("status")
+        root.addWidget(self.status)
+
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["صف", "Element ID",
+                                              "Family and Type", "المطابقة", "درجة"])
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        for c in (0, 1, 3, 4):
+            header.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        palette = self.table.palette()
+        palette.setColor(QPalette.ColorRole.Base, QColor("#FFFFFF"))
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#F4F8F9"))
+        self.table.setPalette(palette)
+        root.addWidget(self.table, 1)
+
+        actions = QHBoxLayout()
+        self.open_btn = QPushButton("فتح الملف الناتج")
+        self.open_btn.setObjectName("ghost")
+        self.open_btn.setEnabled(False)
+        self.open_btn.clicked.connect(self.open_output)
+        self.details_btn = QPushButton("التقرير الكامل")
+        self.details_btn.setObjectName("ghost")
+        self.details_btn.setEnabled(False)
+        self.details_btn.clicked.connect(self.toggle_details)
+        actions.addWidget(self.open_btn)
+        actions.addWidget(self.details_btn)
+        actions.addStretch(1)
+        root.addLayout(actions)
+
+        self.details = QTextEdit()
+        self.details.setReadOnly(True)
+        self.details.hide()
+        root.addWidget(self.details)
+
+        block = QFrame()
+        block.setObjectName("panel")
+        block_row = QHBoxLayout(block)
+        block_row.setContentsMargins(12, 6, 12, 6)
+        version = QLabel("excel-match-v1")
+        version.setObjectName("chipKey")
+        self.library_tag = QLabel("المكتبة: —")
+        self.library_tag.setObjectName("chipKey")
+        self.library_tag.setStyleSheet(f"font-family: {DATA_FONT};")
+        block_row.addWidget(version)
+        block_row.addSpacing(16)
+        block_row.addWidget(self.library_tag)
+        block_row.addStretch(1)
+        root.addWidget(block)
+
+    def _load_library_stats(self):
         index_path = SKILL_DIR / "index" / "library_index.json"
         if not index_path.exists():
-            self._log("تنبيه: الفهرس مش موجود لسه. حط ملفات المكتبة في مجلد library "
-                      "وشغّل:\n  python scripts/onboard_library.py\n\n")
+            self.setStatus("المكتبة مش متجهزة: حط الملفات في library ثم شغّل scripts/onboard_library.py", False)
+            return
+        try:
+            index = fill_engine.load_index(index_path)
+        except Exception as exc:
+            self.setStatus(f"الفهرس مقروءش: {exc}", False)
+            return
+        heads = {rec.get("tag_head") for rec in index["families"].values() if rec.get("tag_head")}
+        self.chips["عائلات"].setText(str(len(index["families"])))
+        self.chips["ثوابت"].setText(str(len(index["constants"])))
+        self.chips["أنماط تاج"].setText(str(len(heads)))
+        self.library_tag.setText("المكتبة: " + ", ".join(index["generated_from"]))
 
     def pick_file(self):
-        path = filedialog.askopenfilename(
-            title="اختار ملف الإكسل الفاضي",
-            filetypes=[("Excel", "*.xlsx *.xlsm")])
+        path, _ = QFileDialog.getOpenFileName(self, "اختار ملف الإكسل الفاضي", "",
+                                              "Excel (*.xlsx *.xlsm)")
         if path:
-            self.file_var.set(path)
+            self.path.setText(path.replace("/", os.sep))
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        for url in event.mimeData().urls():
+            local = url.toLocalFile()
+            if local.lower().endswith((".xlsx", ".xlsm")):
+                self.path.setText(local)
+                break
 
     def start_fill(self):
-        target = self.file_var.get().strip()
+        target = self.path.text().strip()
         if not target:
-            self._log("اختار الملف الأول.\n")
+            self.setStatus("اختار الملف الأول — بالسحب أو بزر الاختيار.", False)
             return
-        self.fill_btn.config(state="disabled")
-        self.status_var.set("بيشتغل...")
-        threading.Thread(target=self._fill, args=(target,), daemon=True).start()
+        self.fill_btn.setEnabled(False)
+        self.setStatus("المحرك بيشتغل... الملفات الكبيرة ممكن تاخد دقيقة.", True)
+        self.worker = FillWorker(target, self.building.text().strip() or None,
+                                 self.zone.text().strip() or None,
+                                 self.room.text().strip() or None, self)
+        self.worker.done.connect(self.on_done)
+        self.worker.failed.connect(self.on_failed)
+        self.worker.start()
 
-    def _fill(self, target):
-        try:
-            report = fill_engine.run(
-                target,
-                building=self.building_var.get().strip() or None,
-                zone=self.zone_var.get().strip() or None,
-                room=self.room_var.get().strip() or None,
-                skill_dir=SKILL_DIR)
-            text = fill_engine.render_report(report)
-            self.output_path = report["output"]
-            ok = not report["validation_errors"]
-            self.after(0, self._done, text, ok)
-        except Exception as exc:
-            self.after(0, self._failed, str(exc))
+    def on_failed(self, message):
+        self.fill_btn.setEnabled(True)
+        self.setStatus(f"المحرك توقف: {message}", False)
 
-    def _done(self, text, ok):
-        self._log(text + "\n")
-        self.status_var.set("تم بنجاح" if ok else "تم لكن التحقق فشل — راجع التقرير")
-        self.fill_btn.config(state="normal")
-        self.open_btn.config(state="normal")
+    def on_done(self, report):
+        self.fill_btn.setEnabled(True)
+        self.report = report
+        self.output_path = report["output"]
+        self._fill_table(report)
+        self.details.setPlainText(fill_engine.render_report(report))
+        self.details.hide()
+        self.open_btn.setEnabled(True)
+        self.details_btn.setEnabled(True)
+        ok = not report["validation_errors"]
+        tail = "التحقق ناجح." if ok else f"التحقق فشل: {len(report['validation_errors'])} خطأ."
+        self.setStatus(
+            f"{report['rows']} صف — مؤكدة {report['high']} · متوسطة {report['medium']} · "
+            f"غامضة {report['ambiguous']} · غير موجودة {report['no_match']} · {tail}", ok)
 
-    def _failed(self, message):
-        self._log("حصل خطأ:\n" + message + "\n")
-        self.status_var.set("فشل")
-        self.fill_btn.config(state="normal")
+    def _fill_table(self, report):
+        rows = report["results"]
+        self.table.setRowCount(len(rows))
+        for i, res in enumerate(rows):
+            caption, ink, paper = TIER_STYLE[res["tier"]]
+            cells = [str(res["row"]), res.get("element_id", ""), res["family"],
+                     caption, f"{res['score']:.0f}"]
+            for c, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                if c == 3:
+                    item.setForeground(QColor(ink))
+                    item.setBackground(QColor(paper))
+                    item.setFont(QFont("Segoe UI", 10))
+                if c in (0, 1, 4):
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.table.setItem(i, c, item)
+
+    def toggle_details(self):
+        self.details.setVisible(not self.details.isVisible())
 
     def open_output(self):
         if self.output_path and os.path.exists(self.output_path):
             os.startfile(self.output_path)
 
-    def _log(self, text):
-        self.report_area.insert("end", text)
-        self.report_area.see("end")
+    def setStatus(self, text, ok):
+        self.status.setText(text)
+        self.status.setProperty("state", "ok" if ok else "bad")
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE)
+    app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    window = App()
+    window.show()
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":
-    App().mainloop()
+    main()

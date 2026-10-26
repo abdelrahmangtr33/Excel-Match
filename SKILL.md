@@ -63,6 +63,9 @@ python scripts/fill_engine.py <target.xlsx> [--building X] [--zone Y] [--room Z]
 
 - Master project: `D:\ENG16 Profile\Desktop\Excel match-v1\excel-match-v1\`
   (git-versioned; this Qoder copy is a synced runtime — do not edit it).
+- Desktop UI: `app.py` (PyQt6 + QSS). Web UI: `web/` (static, no backend).
 - After ANY change to `scripts/matchers.py`: run `python scripts/selftest.py`
   and require a full pass before use.
+- After a UI change: also run `python tests/gui_smoke.py` (Qt, offscreen) and,
+  for the web engine, `cd web && node test/node_test.mjs`.
 - Sync to this location with `python scripts/sync_to_qoder.py`.

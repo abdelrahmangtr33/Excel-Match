@@ -4,68 +4,149 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>تعبئة الجداول من المكتبة</title>
+  <meta name="description" content="عبّي جدول Revit فاضي من المكتبة المخزنة، مع تقرير مطابقة لكل صف.">
   <style>
+    :root {
+      --paper: #EFF3F4;
+      --surface: #FFFFFF;
+      --ink: #16262E;
+      --muted: #5C7280;
+      --rule: #CBD8DC;
+      --grid: #E4EBED;
+      --verified: #0E6B5A;
+      --review: #8A5200;
+      --review-bg: #FBEEDB;
+      --undecided: #8E2C1F;
+      --undecided-bg: #F9E5E2;
+      --missing: #445660;
+      --missing-bg: #EBEFF1;
+      --mono: "Cascadia Mono", Consolas, "Courier New", monospace;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Segoe UI", Tahoma, Arial, sans-serif;
-           background: #f4f6f8; color: #1c2b33; }
-    main { max-width: 780px; margin: 24px auto; padding: 0 16px; }
-    h1 { font-size: 22px; margin: 0 0 4px; }
-    .sub { color: #5b6b73; font-size: 13px; margin-bottom: 20px; }
-    .card { background: #fff; border: 1px solid #e1e6ea; border-radius: 12px;
-            padding: 20px; margin-bottom: 16px; }
-    label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
-    input[type=text] { width: 100%; padding: 9px 10px; border: 1px solid #cfd8de;
-                       border-radius: 8px; font-size: 14px; direction: ltr; }
-    .file-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .file-name { font-size: 13px; color: #5b6b73; direction: ltr; }
-    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-    @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
-    button { background: #0f6b5c; color: #fff; border: 0; border-radius: 8px;
-             padding: 11px 22px; font-size: 15px; cursor: pointer; margin-top: 16px; }
-    button.secondary { background: #37474f; }
-    button:disabled { background: #9fb3ad; cursor: wait; }
-    #status { font-size: 13px; margin-top: 10px; color: #5b6b73; }
-    #status.error { color: #b3261e; }
-    #status.ok { color: #0f6b5c; font-weight: 600; }
-    pre { white-space: pre-wrap; word-break: break-word; font-family: inherit;
-          font-size: 13px; line-height: 1.9; margin: 0; }
+    body {
+      margin: 0; background: var(--paper); color: var(--ink);
+      font-family: "Segoe UI Variable Text", "Segoe UI", Tahoma, sans-serif;
+      font-size: 15px; line-height: 1.7;
+    }
+    main { max-width: 900px; margin: 0 auto; padding: 32px 18px 0; }
+    h1 { font-size: 27px; font-weight: 700; margin: 0 0 6px; letter-spacing: .1px; }
+    .lede { color: var(--muted); margin: 0 0 22px; max-width: 62ch; }
+
+    .strip {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px;
+    }
+    .chip {
+      background: var(--surface); border: 1px solid var(--rule); border-radius: 3px;
+      padding: 8px 14px; min-width: 104px;
+    }
+    .chip b { display: block; font-family: var(--mono); font-size: 19px; font-weight: 600; }
+    .chip span { font-size: 11px; color: #6C838F; }
+
+    .panel {
+      background: var(--surface); border: 1px solid var(--rule); border-radius: 3px;
+      padding: 18px; margin-bottom: 14px;
+    }
+    .drop {
+      border: 1px dashed var(--rule); border-radius: 3px; padding: 16px;
+      display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+    }
+    .drop.over { border-color: var(--verified); background: #F3F9F7; }
+    .drop .name { font-family: var(--mono); font-size: 13px; color: var(--muted);
+                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 0 0 5px; }
+    .fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; }
+    @media (max-width: 620px) { .fields { grid-template-columns: 1fr; } }
+    input[type=text] {
+      width: 100%; padding: 9px 10px; border: 1px solid var(--rule); border-radius: 3px;
+      font: inherit; font-size: 14px; direction: ltr; text-align: right; background: #fff;
+    }
+    input[type=text]:focus-visible, button:focus-visible, input[type=file]:focus-visible {
+      outline: 2px solid var(--verified); outline-offset: 2px;
+    }
+    button {
+      background: var(--ink); color: #fff; border: 0; border-radius: 3px;
+      padding: 11px 22px; font: inherit; font-weight: 600; cursor: pointer;
+    }
+    button.ghost { background: #fff; color: var(--ink); border: 1px solid var(--rule); font-weight: 500; }
+    button.ghost:hover { background: #E9EFF1; }
+    button:disabled { background: #A9B8BF; cursor: progress; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+    #status { font-family: var(--mono); font-size: 13px; margin: 4px 0 14px; min-height: 22px; }
+    #status.ok { color: var(--verified); font-weight: 600; }
+    #status.bad { color: var(--undecided); font-weight: 600; }
+
+    table { width: 100%; border-collapse: collapse; background: var(--surface);
+            border: 1px solid var(--rule); font-family: var(--mono); font-size: 13px; }
+    caption { text-align: right; padding: 0 0 8px; font-size: 12px; color: var(--muted); }
+    th, td { padding: 7px 10px; border-bottom: 1px solid var(--grid); text-align: right; }
+    th { background: #E4EBED; color: #40565F; font-family: inherit; font-weight: 600; font-size: 12px; }
+    td.num, th.num { text-align: center; width: 46px; }
+    .tier { font-family: "Segoe UI", Tahoma, sans-serif; font-weight: 600; font-size: 12px;
+            padding: 2px 8px; border-radius: 2px; white-space: nowrap; }
+    .tier-HIGH { color: var(--verified); background: #E3F1ED; }
+    .tier-MEDIUM { color: var(--review); background: var(--review-bg); }
+    .tier-AMBIGUOUS { color: var(--undecided); background: var(--undecided-bg); }
+    .tier-NO_MATCH { color: var(--missing); background: var(--missing-bg); }
     .hidden { display: none; }
+    .titleblock {
+      border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+      margin-top: 26px; padding: 7px 2px; display: flex; gap: 22px; flex-wrap: wrap;
+      font-family: var(--mono); font-size: 11px; color: #6C838F;
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   </style>
 </head>
 <body>
   <main>
     <h1>تعبئة الجداول من المكتبة</h1>
-    <div class="sub">اختار ملف الإكسل الفاضي، والتطبيق يعبيه من المكتبة المخزنة — من غير تخمين أي قيمة.</div>
+    <p class="lede">اختار الملف الفاضي — كل صف بيتطابق مع المكتبة، واللي ملهوش مصدر مؤكد بيتساب فاضي ومكتوب في التقرير.</p>
 
-    <div class="card">
-      <div class="file-row">
-        <input type="file" id="file" accept=".xlsx,.xlsm">
-        <span class="file-name" id="fileName"></span>
-      </div>
-      <div class="grid">
-        <div>
-          <label for="building">كود المبنى (اختياري)</label>
-          <input type="text" id="building" placeholder="N3">
-        </div>
-        <div>
-          <label for="zone">الزون (اختياري)</label>
-          <input type="text" id="zone" placeholder="Zone-04">
-        </div>
-        <div>
-          <label for="room">الروم (اختياري)</label>
-          <input type="text" id="room">
-        </div>
-      </div>
-      <button id="fillBtn">عبّي الملف</button>
-      <div id="status"></div>
+    <div class="strip">
+      <div class="chip"><b id="chipFamilies">—</b><span>عائلات</span></div>
+      <div class="chip"><b id="chipConstants">—</b><span>ثوابت</span></div>
+      <div class="chip"><b id="chipTags">—</b><span>أنماط تاج</span></div>
     </div>
 
-    <div class="card hidden" id="resultCard">
-      <div class="file-row">
-        <button class="secondary" id="downloadBtn">نزّل الملف المملوء</button>
-        <button class="secondary" id="reportBtn">نزّل التقرير</button>
+    <section class="panel">
+      <div class="drop" id="drop">
+        <input type="file" id="file" accept=".xlsx,.xlsm">
+        <span class="name" id="fileName">أو اسحب الملف هنا</span>
       </div>
-      <pre id="report" style="margin-top:16px"></pre>
+      <div class="fields">
+        <div><label for="building">كود المبنى (اختياري)</label>
+             <input type="text" id="building" placeholder="N3"></div>
+        <div><label for="zone">الزون (اختياري)</label>
+             <input type="text" id="zone" placeholder="Zone-04"></div>
+        <div><label for="room">الروم (اختياري)</label>
+             <input type="text" id="room" placeholder="1201"></div>
+      </div>
+      <div class="row">
+        <button id="fillBtn">عبّي الملف</button>
+        <button class="ghost hidden" id="downloadBtn">نزّل الملف المملوء</button>
+        <button class="ghost hidden" id="detailsBtn">التقرير الكامل</button>
+        <button class="ghost hidden" id="reportBtn">نزّل التقرير</button>
+      </div>
+    </section>
+
+    <p id="status"></p>
+
+    <section class="hidden" id="resultSection">
+      <table>
+        <caption>نتيجة المطابقة — كل صف والدرجة بتاعته</caption>
+        <thead>
+          <tr><th class="num">صف</th><th>Element ID</th><th>Family and Type</th>
+              <th>المطابقة</th><th class="num">درجة</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+
+    <pre id="report" class="hidden" style="font-family:var(--mono);font-size:13px;white-space:pre-wrap;margin-top:18px"></pre>
+
+    <div class="titleblock">
+      <span>EXCEL-MATCH-V1</span>
+      <span id="libraryTag">المكتبة: —</span>
+      <span>معالجة محلية بالكامل داخل المتصفح</span>
     </div>
   </main>
 

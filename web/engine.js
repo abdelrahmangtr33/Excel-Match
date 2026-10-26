@@ -297,8 +297,10 @@
     for (let row = headerRow + 1; row <= ws.rowCount; row++) {
       const famVal = cellText(ws.getCell(row, Number(famCol)).value).trim();
       if (!famVal) continue;
-      const res = { sheet: ws.name, row, family: famVal, tier: null, record_id: null,
-                    score: null, candidates: [], filled: {}, generated: {}, notes: [] };
+      const res = { sheet: ws.name, row, family: famVal,
+                    element_id: elemCol ? cellText(ws.getCell(row, Number(elemCol)).value).trim() : "",
+                    tier: null, record_id: null, score: null,
+                    candidates: [], filled: {}, generated: {}, notes: [] };
 
       for (const [c, libHeader] of Object.entries(constCols)) {
         writeCell(ws, row, c, index.constants[libHeader], skipCells);

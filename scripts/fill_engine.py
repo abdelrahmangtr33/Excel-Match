@@ -74,6 +74,8 @@ def fill_sheet(ws, index, building, zone, room, report):
             continue
 
         res = {"sheet": ws.title, "row": row, "family": str(fam_val).strip(),
+               "element_id": (str(wio.get_cell(ws, row, elem_letter)).strip()
+                              if elem_letter and wio.get_cell(ws, row, elem_letter) is not None else ""),
                "tier": None, "record_id": None, "score": None,
                "candidates": [], "filled": {}, "generated": {}, "notes": []}
 
