@@ -32,11 +32,11 @@ TIER_STYLE = {
 STYLE = """
 QWidget { background: #EFF3F4; color: #16262E;
           font-family: "Segoe UI Variable Text", "Segoe UI", Tahoma; font-size: 13px; }
+QLabel { background: transparent; }
 QLabel#title { font-size: 21px; font-weight: 700; }
 QLabel#subtitle { color: #5C7280; }
 QLabel#chipValue { font-family: %(data)s; font-size: 17px; font-weight: 600; }
 QLabel#chipKey { font-size: 10px; color: #6C838F; }
-QLabel#rule { background: #CBD8DC; max-height: 1px; border: none; }
 QLabel#status[state="ok"] { color: #0E6B5A; font-weight: 600; }
 QLabel#status[state="bad"] { color: #8E2C1F; font-weight: 600; }
 QFrame#panel, QFrame#chip { background: #FFFFFF; border: 1px solid #CBD8DC;
