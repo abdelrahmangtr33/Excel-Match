@@ -107,6 +107,48 @@ web/                       نسخة المتصفح
 library/README.md          شرح مكان ملفات المكتبة
 ```
 
+## التنزيل الجاهز لووندوز
+
+في صفحة الإصدارات ملف تنفيذي واحد ما بيطلبش بايثون ولا المكتبات التلاتة، بس بيطلب الفهرس جنبه في نفس المجلد، وإلا تفتح الواجهة وتقول إن المكتبة مش متجهّزة:
+
+```
+https://github.com/abdelrahmangtr33/excel-match-v1/releases/tag/v1.4
+```
+
+```
+ExcelFill.exe
+```
+
+```
+index/library_index.json
+```
+
+يعني التحميل من صفحة الإصدارات بيديك البرنامج فاضي، وكتابه المكتبة بتفضل خطوة لازم تعملها على جهازك من ملفاتك الموثّقة.
+
+لو عايز تبني الملف بنفسك من الكود، الأداة البانية بتتثبت زي أي مكتبة، والأمر ده بيطلّع نسخة مطابقة:
+
+```
+pip install pyinstaller
+```
+
+```
+python -m PyInstaller --noconfirm --onefile --windowed --name ExcelFill --icon app_icon.ico --paths scripts --hidden-import fill_engine --hidden-import matchers --hidden-import workbook_io --hidden-import validate app.py
+```
+
+الناتج بيكون في مجلد البناء الموقّت، انسخه لجذر المشروع علشان يلاقي الفهرس جنبه:
+
+```
+dist/ExcelFill.exe
+```
+
+والمجلدات دي كلها مستثناة من المستودع، فما تستغربش لو ملقيتهاش وانت بتعمل نسخة من الكود:
+
+```
+build/
+dist/
+ExcelFill.exe
+```
+
 ## التشغيل على جهازك
 
 المطلوب بايثون وثلاث مكتبات فقط:
