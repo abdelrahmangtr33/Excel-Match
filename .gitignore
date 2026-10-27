@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 tests/synthetic/run/
+tests/manual/
 index/library_index.json
 library/*.xlsx
 ~$*
