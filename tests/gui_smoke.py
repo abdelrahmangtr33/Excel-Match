@@ -1,77 +1,358 @@
-"""GUI smoke test: build the window offscreen, feed it a real engine report,
-render a PNG for visual review, and assert the widgets reflect the report.
-
-Run:  python tests/gui_smoke.py   (needs scripts/selftest.py fixtures)
-"""
+"""Exercise the desktop UI with a temporary library and real engine output."""
 
 import os
+import subprocess
 import sys
+import tempfile
+import threading
+import unittest
+from contextlib import closing
+from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
+
+from openpyxl import load_workbook
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from PyQt6.QtCore import Qt                       # noqa: E402
-from PyQt6.QtWidgets import QApplication         # noqa: E402
+from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QTextDocument
+from PyQt6.QtTest import QSignalSpy, QTest
+from PyQt6.QtWidgets import QApplication, QLabel, QProgressBar, QPushButton
 
-import app as app_mod                            # noqa: E402
-import fill_engine                               # noqa: E402
-
-TARGET = ROOT / "tests" / "synthetic" / "run" / "target.xlsx"
-PREVIEW = ROOT / "tests" / "synthetic" / "run" / "gui_preview.png"
-
-failures = []
-
-
-def check(name, cond, detail=""):
-    print(("PASS " if cond else "FAIL ") + name + (f" — {detail}" if detail and not cond else ""))
-    if not cond:
-        failures.append(name)
+import app as app_mod
+import fill_engine
+import onboard_library
+import selftest
 
 
-if not TARGET.exists():
-    raise SystemExit("شغّل scripts/selftest.py الأول عشان ملفات الاختبار تتعمل.")
+class DesktopSafetyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.qapp = QApplication.instance() or QApplication(sys.argv)
+        cls.qapp.setStyle("Fusion")
+        cls.qapp.setStyleSheet(app_mod.STYLE)
+        cls.qapp.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        cls.directory = tempfile.TemporaryDirectory(prefix="excel-desktop-tests-")
+        cls.addClassCleanup(cls.directory.cleanup)
+        cls.root = Path(cls.directory.name)
+        (cls.root / "library").mkdir()
+        (cls.root / "index").mkdir()
+        cls.target = cls.root / "target.xlsx"
+        selftest.build_library(cls.root / "library" / "library.xlsx")
+        selftest.build_target(cls.target)
+        with closing(load_workbook(cls.target)) as workbook:
+            workbook.active.cell(2, 14, "AMA_BuildingCode")
+            workbook.active.cell(2, 15, "AMA_OperationRoomNumber")
+            workbook.save(cls.target)
+        onboard_library.build_index(cls.root / "library", cls.root / "index" / "library_index.json")
+        cls.report = fill_engine.run(cls.target, skill_dir=cls.root)
+        cls.previews = ROOT / "build" / "ui-previews"
+        cls.previews.mkdir(parents=True, exist_ok=True)
 
-qapp = QApplication.instance() or QApplication(sys.argv)
-qapp.setStyle("Fusion")
-qapp.setStyleSheet(app_mod.STYLE)
-qapp.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    def setUp(self):
+        self.location = patch.object(app_mod, "SKILL_DIR", self.root)
+        self.location.start()
+        self.addCleanup(self.location.stop)
+        self.window = app_mod.App()
+        self.window.show()
+        self.qapp.processEvents()
+        self.addCleanup(self.close_window)
 
-window = app_mod.App()
-window.resize(960, 680)
-window.show()
+    def close_window(self):
+        worker = self.window.worker
+        if worker is not None and worker.isRunning():
+            self.assertTrue(worker.wait(10000), "Worker did not finish")
+        self.qapp.processEvents()
+        self.window.close()
+        self.window.deleteLater()
+        self.qapp.processEvents()
 
-report = fill_engine.run(TARGET, building="N9", zone="Zone-07", room="1201",
-                         skill_dir=ROOT)
-window.on_done(report)
+    def widget(self, name, kind=QLabel):
+        widget = self.window.findChild(kind, name)
+        self.assertIsNotNone(widget, f"Missing visible UI state: {name}")
+        return widget
 
-index = fill_engine.load_index(ROOT / "index" / "library_index.json")
-check("library chips filled", window.chips["عائلات"].text() == str(len(index["families"])),
-      window.chips["عائلات"].text())
-check("table rows match report", window.table.rowCount() == report["rows"],
-      f"{window.table.rowCount()} vs {report['rows']}")
-check("buttons enabled after run", window.open_btn.isEnabled() and window.details_btn.isEnabled())
-check("details text present", "تقرير التعبئة" in window.details.toPlainText())
-check("status mentions validation",
-      "التحقق" in window.status.text(), window.status.text())
-if report["results"]:
-    first = report["results"][0]
-    tier_captions = {caption for caption, _, _ in app_mod.TIER_STYLE.values()}
-    check("tier cell rendered", window.table.item(0, 3).text() in tier_captions,
-          window.table.item(0, 3).text())
-    check("element id column rendered",
-          window.table.item(0, 1).text() == first.get("element_id", ""),
-          f"{window.table.item(0, 1).text()!r} vs {first.get('element_id')!r}")
+    def finish_worker(self, worker):
+        finished = QSignalSpy(worker.finished)
+        if worker.isRunning():
+            self.assertTrue(finished.wait(10000), "Timed out waiting for the real engine")
+        self.qapp.processEvents()
 
-PREVIEW.parent.mkdir(parents=True, exist_ok=True)
-window.grab().save(str(PREVIEW))
-print("preview saved:", PREVIEW)
+    def test_idle_explains_next_step_without_fake_results(self):
+        self.assertTrue(self.widget("emptyState").isVisible())
+        self.assertFalse(self.window.table.isVisible())
+        self.assertFalse(self.window.open_btn.isEnabled())
+        self.assertFalse(self.window.details_btn.isEnabled())
+        self.assertEqual(self.widget("count_HIGH").text(), "—")
+        self.assertEqual(self.window.chips["عائلات"].text(), "12")
+        self.window.grab().save(str(self.previews / "idle.png"))
 
-print()
-if failures:
-    print(f"فشل {len(failures)} اختبار في واجهة كيو تي")
-    sys.exit(1)
-print("واجهة كيو تي نجحت في الاختبارات")
+    def test_file_selection_updates_name_without_rendering_markup(self):
+        name = "<b>schedule.xlsx"
+        self.window.path.setText(str(self.root / name))
+        label = self.widget("selectedFile")
+        tooltip = QTextDocument()
+        tooltip.setHtml(label.toolTip())
+        self.assertEqual(tooltip.toPlainText(), name)
+        self.assertEqual(label.textFormat(), Qt.TextFormat.PlainText)
+        self.assertFalse(self.widget("emptyState").isHidden())
+
+    def test_browse_and_cancel_preserve_selected_file(self):
+        browse = self.widget("browseButton", QPushButton)
+        with patch.object(app_mod.QFileDialog, "getOpenFileName", return_value=(str(self.target), "")):
+            QTest.mouseClick(browse, Qt.MouseButton.LeftButton)
+        self.assertEqual(Path(self.window.path.text()), self.target)
+        with patch.object(app_mod.QFileDialog, "getOpenFileName", return_value=("", "")):
+            QTest.mouseClick(browse, Qt.MouseButton.LeftButton)
+        self.assertEqual(Path(self.window.path.text()), self.target)
+
+    def test_drop_accepts_only_local_workbooks(self):
+        for url, accepted in ((QUrl.fromLocalFile(str(self.target)), True),
+                              (QUrl.fromLocalFile(str(self.root / "notes.txt")), False),
+                              (QUrl("https://example.com/schedule.xlsx"), False)):
+            with self.subTest(url=url.toString()):
+                mime = QMimeData()
+                mime.setUrls([url])
+                event = QDragEnterEvent(QPoint(20, 20), Qt.DropAction.CopyAction, mime,
+                                        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+                self.window.dragEnterEvent(event)
+                self.assertEqual(event.isAccepted(), accepted)
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(self.target))])
+        drop = QDropEvent(QPointF(20, 20), Qt.DropAction.CopyAction, mime,
+                         Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        self.window.dropEvent(drop)
+        self.assertEqual(Path(self.window.path.text()), self.target)
+        tooltip = QTextDocument()
+        tooltip.setHtml(self.widget("selectedFile").toolTip())
+        self.assertEqual(tooltip.toPlainText(), "target.xlsx")
+
+    def test_missing_file_input_stays_idle_with_actionable_error(self):
+        QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
+        self.assertIsNone(self.window.worker)
+        self.assertEqual(self.window.status.property("state"), "bad")
+        self.assertTrue(self.window.fill_btn.isEnabled())
+        self.assertTrue(self.widget("emptyState").isVisible())
+
+    def test_real_worker_displays_all_rows_counts_and_locations(self):
+        self.window.path.setText(str(self.target))
+        self.window.building.setText("B-09")
+        self.window.zone.setText("Z-02")
+        self.window.room.setText("R-003")
+        QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
+        self.assertFalse(self.window.fill_btn.isEnabled())
+        self.assertTrue(self.widget("busyProgress", QProgressBar).isVisible())
+        self.finish_worker(self.window.worker)
+        self.assertTrue(self.window.fill_btn.isEnabled())
+        self.assertFalse(self.widget("busyProgress", QProgressBar).isVisible())
+        self.assertEqual(self.window.report["validation_errors"], [])
+        self.assertEqual(self.window.table.rowCount(), 9)
+        self.assertEqual(self.window.table.item(0, 1).text(), "T-001")
+        self.assertEqual(self.window.table.item(7, 3).text(), "متوسطة")
+        for tier, expected in (("HIGH", "5"), ("MEDIUM", "1"), ("AMBIGUOUS", "1"), ("NO_MATCH", "2")):
+            self.assertEqual(self.widget("count_" + tier).text(), expected)
+        with closing(load_workbook(self.window.output_path)) as workbook:
+            self.assertEqual(workbook.active["K3"].value, "Z-02")
+            self.assertEqual(workbook.active["N3"].value, "B-09")
+            self.assertEqual(workbook.active["O3"].value, "R-003")
+        self.assertTrue(self.window.open_btn.isEnabled())
+        self.assertTrue(self.window.details_btn.isEnabled())
+        self.assertIn("التحقق", self.window.status.text())
+        self.assertTrue(Path(self.window.output_path).is_file())
+        self.window.grab().save(str(self.previews / "results.png"))
+
+    def test_busy_prevents_changed_inputs_stale_output_and_unsafe_close(self):
+        self.window.on_done(deepcopy(self.report))
+        self.window.path.setText(str(self.target))
+        entered = threading.Event()
+        release = threading.Event()
+        real_run = fill_engine.run
+
+        def held_run(*args, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("Test did not release the worker")
+            return real_run(*args, **kwargs)
+
+        with patch.object(fill_engine, "run", side_effect=held_run):
+            QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
+            worker = self.window.worker
+            try:
+                self.assertTrue(entered.wait(2))
+                for control in (self.window.path, self.window.building, self.window.zone,
+                                self.window.room, self.window.open_btn, self.window.details_btn,
+                                self.widget("browseButton", QPushButton)):
+                    self.assertFalse(control.isEnabled())
+                self.assertEqual(self.widget("count_HIGH").text(), "—")
+                self.window.close()
+                self.assertTrue(self.window.isVisible())
+                self.window.grab().save(str(self.previews / "busy.png"))
+            finally:
+                release.set()
+                self.finish_worker(worker)
+        self.assertTrue(self.window.fill_btn.isEnabled())
+
+    def test_failed_run_clears_old_result_and_allows_retry(self):
+        self.window.on_done(deepcopy(self.report))
+        self.window.path.setText(str(self.root / "missing.xlsx"))
+        QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
+        self.finish_worker(self.window.worker)
+        self.assertEqual(self.window.status.property("state"), "bad")
+        self.assertFalse(self.window.open_btn.isEnabled())
+        self.assertFalse(self.window.details_btn.isEnabled())
+        self.assertIsNone(self.window.output_path)
+        self.assertEqual(self.window.table.rowCount(), 0)
+        self.assertTrue(self.window.fill_btn.isEnabled())
+        self.window.grab().save(str(self.previews / "error.png"))
+        self.window.path.setText(str(self.target))
+        QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
+        self.finish_worker(self.window.worker)
+        self.assertEqual(self.window.status.property("state"), "ok")
+        self.assertEqual(self.window.table.rowCount(), 9)
+
+    def test_report_button_toggles_text_and_returns_to_table(self):
+        self.window.on_done(deepcopy(self.report))
+        QTest.mouseClick(self.window.details_btn, Qt.MouseButton.LeftButton)
+        self.assertTrue(self.window.details.isVisible())
+        self.assertIn("تقرير التعبئة", self.window.details.toPlainText())
+        self.assertEqual(self.window.details_btn.text(), "العودة للنتائج")
+        QTest.mouseClick(self.window.details_btn, Qt.MouseButton.LeftButton)
+        self.assertFalse(self.window.details.isVisible())
+        self.assertTrue(self.window.table.isVisible())
+        self.assertEqual(self.window.details_btn.text(), "التقرير الكامل")
+
+    def test_validation_failure_is_not_styled_as_success(self):
+        report = deepcopy(self.report)
+        report["validation_errors"] = ["identifier changed"]
+        self.window.on_done(report)
+        self.assertEqual(self.window.status.property("state"), "bad")
+        self.assertIn("identifier changed", self.window.details.toPlainText())
+        self.assertTrue(self.window.details_btn.isEnabled())
+        self.window.grab().save(str(self.previews / "validation-error.png"))
+
+    def test_long_names_and_minimum_window_keep_controls_accessible(self):
+        self.window.path.setText(str(self.root / (("Long-schedule-" * 14) + ".xlsx")))
+        report = deepcopy(self.report)
+        report["results"][0]["family"] = "Long family name " * 35
+        self.window.on_done(report)
+        for width, height in ((960, 680), (1180, 780)):
+            with self.subTest(size=(width, height)):
+                self.window.resize(width, height)
+                self.qapp.processEvents()
+                self.assertLessEqual(self.window.width(), width)
+                for control in (self.window.fill_btn, self.window.open_btn, self.window.details_btn,
+                                self.window.path, self.window.building, self.window.room):
+                    top_left = control.mapTo(self.window, QPoint(0, 0))
+                    self.assertTrue(self.window.rect().contains(top_left))
+                    self.assertTrue(self.window.rect().contains(top_left + QPoint(control.width() - 1, control.height() - 1)))
+                self.assertGreaterEqual(self.window.table.viewport().height(), 150)
+                self.window.grab().save(str(self.previews / f"size-{width}.png"))
+
+    def test_zero_row_report_explains_empty_results(self):
+        report = deepcopy(self.report)
+        report.update(rows=0, high=0, medium=0, ambiguous=0, no_match=0, results=[])
+        self.window.on_done(report)
+        self.assertTrue(self.widget("emptyState").isVisible())
+        self.assertEqual(self.widget("count_HIGH").text(), "0")
+        self.assertEqual(self.window.table.rowCount(), 0)
+
+    def test_missing_library_is_not_reported_ready(self):
+        with patch.object(app_mod, "SKILL_DIR", self.root / "missing-library"):
+            window = app_mod.App()
+        try:
+            window.show()
+            self.qapp.processEvents()
+            self.assertEqual(window.status.property("state"), "bad")
+            self.assertEqual(window.chips["عائلات"].text(), "—")
+            self.assertFalse(window.open_btn.isEnabled())
+            window.grab().save(str(self.previews / "missing-library.png"))
+        finally:
+            window.close()
+            window.deleteLater()
+
+    def test_open_result_passes_the_saved_workbook_to_the_os(self):
+        self.window.on_done(deepcopy(self.report))
+        with patch.object(app_mod.os, "startfile") as open_file:
+            QTest.mouseClick(self.window.open_btn, Qt.MouseButton.LeftButton)
+        open_file.assert_called_once_with(self.report["output"])
+
+    def test_keyboard_order_reaches_file_locations_and_fill(self):
+        self.window.activateWindow()
+        self.widget("browseButton", QPushButton).setFocus()
+        self.qapp.processEvents()
+        for expected in (self.window.path, self.window.building, self.window.zone,
+                         self.window.room, self.window.fill_btn):
+            QTest.keyClick(self.qapp.focusWidget(), Qt.Key.Key_Tab)
+            self.assertIs(self.qapp.focusWidget(), expected)
+
+    def test_child_fields_do_not_insert_workbook_urls_as_text(self):
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(self.target))])
+        mime.setText(QUrl.fromLocalFile(str(self.target)).toString())
+        for edit, expected in ((self.window.path, self.target),
+                               (self.window.building, "KEEP"),
+                               (self.window.zone, "KEEP"),
+                               (self.window.room, "KEEP")):
+            with self.subTest(field=edit.accessibleName()):
+                edit.setText("KEEP")
+                enter = QDragEnterEvent(QPoint(5, 5), Qt.DropAction.CopyAction, mime,
+                                       Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+                drop = QDropEvent(QPointF(5, 5), Qt.DropAction.CopyAction, mime,
+                                  Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+                self.qapp.sendEvent(edit, enter)
+                self.qapp.sendEvent(edit, drop)
+                if isinstance(expected, Path):
+                    self.assertEqual(Path(edit.text()), expected)
+                else:
+                    self.assertEqual(edit.text(), expected)
+                self.assertNotIn("file://", edit.text())
+
+    def test_tooltips_preserve_literal_workbook_text(self):
+        report = deepcopy(self.report)
+        name = "<b>Steel</b> & Pipe"
+        report["results"][0]["family"] = name
+        self.window.on_done(report)
+        document = QTextDocument()
+        document.setHtml(self.window.table.item(0, 2).toolTip())
+        self.assertEqual(document.toPlainText(), name)
+        self.window.path.setText(str(self.root / "<b>schedule.xlsx"))
+        document.setHtml(self.widget("selectedFile").toolTip())
+        self.assertEqual(document.toPlainText(), "<b>schedule.xlsx")
+
+    def test_missing_index_during_fill_does_not_terminate_application(self):
+        code = '''
+import sys
+from pathlib import Path
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QApplication
+sys.path.insert(0, sys.argv[1])
+import app
+app.SKILL_DIR = Path(sys.argv[2])
+qapp = QApplication([])
+window = app.App()
+window.path.setText(sys.argv[3])
+window.start_fill()
+window.worker.finished.connect(qapp.quit)
+QTimer.singleShot(5000, qapp.quit)
+qapp.exec()
+qapp.processEvents()
+assert window.status.property("state") == "bad"
+assert window.fill_btn.isEnabled()
+assert window.output_path is None
+assert not window.open_btn.isEnabled()
+assert window.worker is None
+print("MISSING_INDEX_REPORTED")
+'''
+        result = subprocess.run([sys.executable, "-c", code, str(ROOT),
+                                 str(self.root / "absent-index"), str(self.target)],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("MISSING_INDEX_REPORTED", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
