@@ -50,9 +50,11 @@ def validate(original_path, output_path, index, fill_results):
     results = {(r["sheet"], r["row"]): r for r in fill_results}
 
     for (ows, oheader, oheaders), (nws, nheader, nheaders) in zip(orig_views, out_views):
+        mapping, _ = wio.map_columns(nheaders, list(index["columns"]))
+        source_headers = {nheaders[l]: h for l, h in mapping.items()}
         id_letters = {l: h for l, h in nheaders.items()
                       if wio.column_role(h) in ("guid", "element_id", "category", "family_and_type")}
-        const_letters = {l: h for l, h in nheaders.items() if h in index["constants"]}
+        const_letters = {l: h for l, h in mapping.items() if h in index["constants"]}
         asset_letter = next((l for l, h in nheaders.items()
                              if wio.column_role(h) == "ama_asset_code"), None)
 
@@ -78,11 +80,12 @@ def validate(original_path, output_path, index, fill_results):
             rec = index["families"].get(res.get("record_id") or "")
             if res["tier"] in ("HIGH", "MEDIUM") and rec:
                 for h, written in res["filled"].items():
-                    if h in index["constants"] or h in res.get("generated", {}):
+                    lib_header = source_headers.get(h)
+                    if lib_header in index["constants"] or h in res.get("generated", {}):
                         continue
                     if wio.column_role(h) in ("building_code", "zone", "room"):
                         continue
-                    if str(rec["values"].get(h, "")) != str(written):
+                    if str(rec["values"].get(lib_header, "")) != str(written):
                         errors.append(f"{nws.title} row {row}: {h} not from library")
 
             # 4) AMBIGUOUS / NO_MATCH rows carry no family-specific data

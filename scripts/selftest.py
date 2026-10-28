@@ -12,6 +12,7 @@ Exit code 0 = all checks passed. Must pass after ANY change to matchers.py.
 
 import shutil
 import sys
+import unittest
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -57,7 +58,7 @@ LIB_ROWS = [
 TGT_HEADERS = ["Element ID", "Family and Type", "Extra Notes", "Category",
                "AMA_AirSupplyValue", "AMA_BIM_Tag", "AMA_ElementID",
                "AMA_AssetCode", "AMA_Activity_ID", "AMA_ContractCode",
-               "AMA_Planning_Zone"]
+               "AMA_Planning_Zone", "Material", "Classification.OmniClass.22.Number"]
 
 TGT_ROWS = [
     ["T-001", "AMA-SP-PS-C-CLAMP: Hanger", None, "Mechanical"],
@@ -162,6 +163,18 @@ def main():
               f"got {res['tier'] if res else None} -> "
               f"{index['families'].get(res['record_id'] or '', {}).get('family_and_type_raw') if res else None}")
 
+    expected_materials = {"T-001": "Steel", "T-002": "Brass", "T-003": "PVC",
+                          "T-004": "Granite", "T-005": None, "T-006": None,
+                          "T-007": None, "T-008": "Aluminium", "T-009": "Wood"}
+    for tid, material in expected_materials.items():
+        res = by_id[tid]
+        check(f"{tid} saved material", ws.cell(res["row"], col("Material")).value == material)
+        check(f"{tid} reported material", res["filled"].get("Material") == material)
+    check("sparse classification copied only to matching family",
+          all(ws.cell(res["row"], col("Classification.OmniClass.22.Number")).value
+              == ("22-22 05 23" if tid == "T-002" else None)
+              for tid, res in by_id.items()))
+
     r1 = by_id["T-001"]
     check("constants on all rows",
           all(ws.cell(row=r["row"], column=col("AMA_AirSupplyValue")).value == "N/A"
@@ -200,6 +213,11 @@ def main():
 
     check("validation clean", not report["validation_errors"],
           str(report["validation_errors"][:5]))
+
+    suite = unittest.defaultTestLoader.discover(
+        str(Path(__file__).resolve().parent.parent / "tests"), pattern="test_fill_engine.py")
+    result = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(suite)
+    check("extended safety tests", result.testsRun > 0 and result.wasSuccessful())
 
     print()
     if failures:
