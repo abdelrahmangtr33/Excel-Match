@@ -47,20 +47,26 @@ python scripts/fill_engine.py <target.xlsx> [--building X] [--zone Y] [--room Z]
 - Building / Zone / Room: use them if the user wrote them with the file.
   If not provided, proceed anyway — the engine leaves the dependent fields
   blank and lists them in the report. Do not block on questions.
-- HIGH matches are applied. MEDIUM matches are applied AND flagged in the
-  report for review. AMBIGUOUS and NO_MATCH rows stay blank and are listed.
+- HIGH matches are applied. MEDIUM matches are NOT applied — they stay blank
+  and are listed for manual review. AMBIGUOUS rows get only the fields every
+  tied candidate agrees on; NO_MATCH rows get no family data. Both are listed.
+- Ranking: an exact normalized match scores 100; an identical family name with
+  a different size/type scores 98 (same family, different size) and outranks
+  any record that merely shares the generic core word.
 - Neutral constants (N/A / Yes / No) are applied to EVERY row. Project-bound
   constants from the approved index (contract code, discipline, level, model
   number, program/project code, subsystem...) are ALSO applied to EVERY row and
-  listed under "project_constants_applied" in the report. Exception: building,
-  zone and room columns never take library values — they come from the caller
-  only, and stay blank when not supplied.
+  listed under "project_constants_applied" in the report. A column counts as a
+  constant when all its non-blank library values are identical ignoring case.
+  Exception: building, zone and room columns never take library values — they
+  come from the caller only, and stay blank when not supplied.
 - Identifiers (`GUID`, `Element ID`, `Category`, `Family and Type`) are never
   overwritten. `AMA_BIM_Tag` is GENERATED as `[verified family head]-[target
   Element ID]` (e.g. `SPW-CTK-2960268`) only when the library proves that
-  pattern for the matched family. `AMA_ElementID` (instance number) and
-  `AMA_Activity_ID` (project-embedded code) are never copied and stay blank.
-  `AMA_AssetCode` is filled only with a proven `N/A` pattern.
+  pattern for the matched family. `AMA_ElementID` (instance number) is never
+  copied and stays blank. `AMA_Activity_ID` is copied when the library proves
+  one activity code for the family, and left blank when that family disagrees
+  with itself. `AMA_AssetCode` is filled only with a proven `N/A` pattern.
 - Output is saved next to the source as `<original name>_filled.xlsx`.
   Structure and formatting are preserved by construction (in-place edit).
 

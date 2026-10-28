@@ -11,9 +11,25 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import matchers
 import workbook_io as wio
 
 TAG_VALUE_RE = re.compile(r"^[A-Za-z]{2,4}(?:-[A-Za-z0-9]+)+-.+$")
+LOCATION_ROLES = ("building_code", "zone", "room")
+
+
+def candidate_records(index, res):
+    """Records the engine was allowed to copy from, recomputed independently."""
+    if res["tier"] == "HIGH":
+        rec = index["families"].get(res.get("record_id") or "")
+        return [rec] if rec else []
+    if res["tier"] == "AMBIGUOUS":
+        scored = matchers.classify(res["family"], index["families"])
+        if not scored:
+            return []
+        best = scored[0][1]
+        return [index["families"][rid] for rid, s in scored if s >= best - 0.001]
+    return []
 
 
 def _sheet_views(path):
@@ -73,10 +89,14 @@ def validate(original_path, output_path, index, fill_results):
                 if str(before or "") != str(after or ""):
                     errors.append(f"{nws.title} row {row}: identifier {nheaders[letter]} changed")
 
-            # 2) constants present on every row
+            # 2) constants present on every row (building fields are excluded)
             for letter, h in const_letters.items():
-                val = wio.get_cell(nws, row, letter)
-                if str(val or "").strip() != index["constants"][h]:
+                if wio.column_role(nheaders[letter]) in LOCATION_ROLES:
+                    continue
+                cell = nws[f"{letter}{row}"]
+                if cell.data_type == "f":
+                    continue
+                if str(cell.value or "").strip() != index["constants"][h]:
                     errors.append(f"{nws.title} row {row}: constant {h} missing or wrong")
 
             # 2b) project constants travel with the approved library values,
@@ -88,21 +108,26 @@ def validate(original_path, output_path, index, fill_results):
                 if str(cell.value or "").strip() != index["project_constants"][h]:
                     errors.append(f"{nws.title} row {row}: project constant {h} missing or wrong")
 
-            # 3) every family-specific value exists in the matched record
-            rec = index["families"].get(res.get("record_id") or "")
-            if res["tier"] in ("HIGH", "MEDIUM") and rec:
+            # 3) every copied value is proven by the record(s) it came from
+            if res["tier"] == "MEDIUM" and res["filled"]:
+                errors.append(f"{nws.title} row {row}: MEDIUM row was filled instead of reviewed")
+            if res["tier"] in ("HIGH", "AMBIGUOUS") and res["filled"]:
+                recs = candidate_records(index, res)
                 for h, written in res["filled"].items():
                     lib_header = source_headers.get(h)
-                    if lib_header in index["constants"] or h in res.get("generated", {}):
+                    if lib_header in index["constants"] \
+                            or lib_header in index.get("project_constants", {}) \
+                            or h in res.get("generated", {}):
                         continue
-                    if wio.column_role(h) in ("building_code", "zone", "room"):
+                    if wio.column_role(h) in LOCATION_ROLES:
                         continue
-                    if str(rec["values"].get(lib_header, "")) != str(written):
-                        errors.append(f"{nws.title} row {row}: {h} not from library")
+                    if not recs or any(str(r["values"].get(lib_header, "")) != str(written)
+                                       for r in recs):
+                        errors.append(f"{nws.title} row {row}: {h} not proven by the library")
 
-            # 4) AMBIGUOUS / NO_MATCH rows carry no family-specific data
-            if res["tier"] in ("AMBIGUOUS", "NO_MATCH") and res["filled"]:
-                errors.append(f"{nws.title} row {row}: {res['tier']} row has filled values")
+            # 4) NO_MATCH rows carry no family-specific data
+            if res["tier"] == "NO_MATCH" and res["filled"]:
+                errors.append(f"{nws.title} row {row}: NO_MATCH row has filled values")
 
             # 5) generated tags follow HEAD-<Element ID>
             for h, val in res.get("generated", {}).items():

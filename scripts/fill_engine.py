@@ -23,10 +23,12 @@ INDEX_PATH = SKILL_DIR / "index" / "library_index.json"
 
 # ama_asset_code may be filled only with a proven all-N/A library pattern.
 INSTANCE_NA_OK = {"ama_asset_code"}
-# Instance numbers and project-embedded codes are never copied from a library
-# row into a different project.
-NEVER_FILL = {"ama_element_id": "رقم خاص بكل عنصر في ملفه الأصلي",
-              "ama_activity_id": "كود مرتبط بالمشروع الأصلي"}
+# An element number belongs to the element that owns it; it is never carried
+# from a library row into another file. Activity codes are system-level and
+# are stored per family only when the library proves one value for that family.
+NEVER_FILL = {"ama_element_id": "رقم خاص بكل عنصر في ملفه الأصلي"}
+# Building, zone and room are the caller's, never the library's.
+LOCATION_ROLES = ("building_code", "zone", "room")
 
 
 def load_index(index_path=INDEX_PATH):
@@ -38,6 +40,21 @@ def load_index(index_path=INDEX_PATH):
 
 def _target_value(row_values, letter):
     return row_values.get(letter)
+
+
+def _agreed_value(records, lib_header):
+    """Return the one value every record proves for this column, else None.
+
+    A record that does not carry the column counts as disagreement: the value
+    is not proven for the row, so nothing is written.
+    """
+    values = []
+    for rec in records:
+        val = rec.get("values", {}).get(lib_header)
+        if val in (None, ""):
+            return None
+        values.append(str(val).strip())
+    return values[0] if len(set(values)) == 1 else None
 
 
 def fill_sheet(ws, index, building, zone, room, report):
@@ -59,7 +76,8 @@ def fill_sheet(ws, index, building, zone, room, report):
                         if wio.column_role(h) == "element_id"), None)
 
     const_letters = {l: mapping[l] for l in headers
-                     if l in mapping and mapping[l] in index["constants"]}
+                     if l in mapping and mapping[l] in index["constants"]
+                     and wio.column_role(headers[l]) not in LOCATION_ROLES}
     project_const_letters = {l: mapping[l] for l in headers
                              if l in mapping
                              and mapping[l] in index.get("project_constants", {})
@@ -108,50 +126,64 @@ def fill_sheet(ws, index, building, zone, room, report):
             {"family": index["families"][rid]["family_and_type_raw"], "score": s}
             for rid, s in scored[:3]]
 
-        if tier in ("HIGH", "MEDIUM"):
-            rec = index["families"][chosen]
+        if tier == "HIGH":
+            records = [index["families"][chosen]]
             res["record_id"] = chosen
+        elif tier == "AMBIGUOUS":
+            # Records that tie at the top score: the engine cannot choose
+            # between them, so only what they agree on is proven for this row.
+            best = scored[0][1]
+            records = [index["families"][rid] for rid, s in scored if s >= best - 0.001]
+        else:
+            records = []
+
+        if records:
+            tag_letter = next((l for l, h in headers.items()
+                               if wio.column_role(h) == "ama_bim_tag"), None)
             for letter, t_head in headers.items():
                 if letter not in mapping:
                     continue
                 lib_header = mapping[letter]
                 role = wio.column_role(t_head)
-                if role in ("guid", "element_id", "category", "family_and_type",
-                            "building_code", "zone", "room"):
+                if role in ("guid", "element_id", "category", "family_and_type") \
+                        or role in LOCATION_ROLES:
                     continue
                 if lib_header in index["constants"] \
                         or lib_header in index.get("project_constants", {}):
                     continue
                 if role in NEVER_FILL:
-                    res["notes"].append(f"blank: {t_head} ({NEVER_FILL[role]})")
+                    if tier == "HIGH":
+                        res["notes"].append(f"blank: {t_head} ({NEVER_FILL[role]})")
                     continue
                 if role == "ama_bim_tag":
                     continue  # generated below, never copied
+                val = _agreed_value(records, lib_header)
+                if val is None:
+                    continue
                 if role in INSTANCE_NA_OK:
-                    # Instance-specific: only a proven N/A pattern is safe to copy.
-                    if str(rec["values"].get(lib_header, "")).strip().upper() == "N/A":
+                    # Instance-specific: only a proven all-N/A pattern is safe.
+                    if val.strip().upper() == "N/A":
                         if wio.write_cell(ws, row, letter, "N/A", skip_cells):
                             res["filled"][t_head] = "N/A"
-                    else:
+                    elif tier == "HIGH":
                         res["notes"].append(f"blank: {t_head} (instance-specific, no verified pattern)")
                     continue
-                if lib_header in rec["values"]:
-                    val = rec["values"][lib_header]
-                    if wio.write_cell(ws, row, letter, val, skip_cells):
-                        res["filled"][t_head] = val
+                if wio.write_cell(ws, row, letter, val, skip_cells):
+                    res["filled"][t_head] = val
 
             # AMA_BIM_Tag is generated from the family's verified head plus the
             # target's own Element ID — never copied from another element.
-            tag_letter = next((l for l, h in headers.items()
-                               if wio.column_role(h) == "ama_bim_tag"), None)
             if tag_letter:
+                heads = {rec.get("tag_head") for rec in records}
                 target_elem = wio.get_cell(ws, row, elem_letter) if elem_letter else None
-                if rec.get("tag_head") and target_elem not in (None, ""):
-                    generated = f"{rec['tag_head']}-{target_elem}"
+                if len(heads) == 1 and None not in heads and target_elem not in (None, ""):
+                    generated = f"{heads.pop()}-{target_elem}"
                     if wio.write_cell(ws, row, tag_letter, generated, skip_cells):
                         res["generated"]["AMA_BIM_Tag"] = generated
-                else:
+                elif tier == "HIGH":
                     res["notes"].append("blank: AMA_BIM_Tag (no verified pattern or no Element ID)")
+        elif tier == "MEDIUM":
+            res["notes"].append("blank: MEDIUM match left for manual review")
         results.append(res)
     if applied_project:
         report["project_constants_applied"].update(applied_project)

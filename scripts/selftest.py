@@ -27,14 +27,14 @@ LIB_HEADERS = ["Family and Type", "Element ID", "Category", "Material",
                "AMA_BIM_Tag", "AMA_ElementID", "AMA_AssetCode",
                "AMA_AirSupplyValue", "AMA_Activity_ID", "AMA_ContractCode",
                "AMA_ModelNumber", "AMA_Planning_Zone",
-               "Classification.OmniClass.22.Number"]
+               "Classification.OmniClass.22.Number", "AMA_BuildingCode", "AMA_OSM_Element"]
 
 MODEL_NO = "1TB02017-017C51-ABT-N3-ZZ-MOD-SP-00001"
 
 
 def lib_row(fam, eid, cat, mat, tag_head, act, cls=None):
     return [fam, eid, cat, mat, f"{tag_head}-{eid}", str(abs(hash(eid)) % 10**7),
-            "N/A", "N/A", act, "017C51", MODEL_NO, "Zone-04", cls]
+            "N/A", "N/A", act, "017C51", MODEL_NO, "Zone-04", cls, "N/A", "Yes"]
 
 
 LIB_ROWS = [
@@ -132,7 +132,10 @@ def main():
     index, conflicts = onboard_library.build_index(lib_dir, RUN_DIR / "index.json")
     check("neutral constant detected", index["constants"].get("AMA_AirSupplyValue") == "N/A",
           str(index["constants"]))
-    check("zone is project constant", index["project_constants"].get("AMA_Planning_Zone") == "Zone-04")
+    check("zone is a building field, never a library constant",
+          "AMA_Planning_Zone" not in index["constants"]
+          and "AMA_Planning_Zone" not in index["project_constants"]
+          and index["columns"]["AMA_Planning_Zone"]["kind"] == "building")
     check("model number is project constant", index["project_constants"].get("AMA_ModelNumber") == MODEL_NO)
     check("sparse column not constant",
           "Classification.OmniClass.22.Number" not in index["constants"]
@@ -156,7 +159,7 @@ def main():
     for tid, (tier, fam) in EXPECTED.items():
         res = by_id.get(tid)
         ok = res and res["tier"] == tier
-        if fam and res:
+        if fam and res and res["record_id"]:
             rec = index["families"].get(res["record_id"] or "")
             ok = ok and rec and rec["family_and_type_raw"] == fam
         check(f"{tid} tier={tier}", ok,
@@ -165,7 +168,7 @@ def main():
 
     expected_materials = {"T-001": "Steel", "T-002": "Brass", "T-003": "PVC",
                           "T-004": "Granite", "T-005": None, "T-006": None,
-                          "T-007": None, "T-008": "Aluminium", "T-009": "Wood"}
+                          "T-007": "GI", "T-008": None, "T-009": "Wood"}
     for tid, material in expected_materials.items():
         res = by_id[tid]
         check(f"{tid} saved material", ws.cell(res["row"], col("Material")).value == material)
@@ -184,8 +187,8 @@ def main():
           str(ws.cell(row=r1["row"], column=col("AMA_BIM_Tag")).value))
     check("AMA_ElementID left blank",
           ws.cell(row=r1["row"], column=col("AMA_ElementID")).value in (None, ""))
-    check("activity id NOT copied (project-specific)",
-          ws.cell(row=r1["row"], column=col("AMA_Activity_ID")).value in (None, ""))
+    check("activity id copied from the matched family",
+          ws.cell(row=r1["row"], column=col("AMA_Activity_ID")).value == "ACT-10")
     check("asset code N/A for matched",
           ws.cell(row=r1["row"], column=col("AMA_AssetCode")).value == "N/A")
     check("zone stays blank without user input",
@@ -197,12 +200,15 @@ def main():
     check("NO_MATCH row has no family data",
           ws.cell(row=r5["row"], column=col("AMA_BIM_Tag")).value in (None, ""))
     r7 = by_id["T-007"]
-    check("AMBIGUOUS row has no family data",
-          ws.cell(row=r7["row"], column=col("AMA_BIM_Tag")).value in (None, ""))
+    check("AMBIGUOUS row keeps only what its candidates agree on",
+          ws.cell(row=r7["row"], column=col("AMA_BIM_Tag")).value in (None, "")
+          and ws.cell(row=r7["row"], column=col("Material")).value == "GI")
     r8 = by_id["T-008"]
-    check("MEDIUM row filled and flagged",
-          ws.cell(row=r8["row"], column=col("AMA_AssetCode")).value == "N/A"
-          and report["medium"] == 1)
+    check("MEDIUM row left blank for review",
+          ws.cell(row=r8["row"], column=col("Material")).value in (None, "")
+          and ws.cell(row=r8["row"], column=col("AMA_BIM_Tag")).value in (None, "")
+          and report["medium"] == 1
+          and any("manual review" in n for n in r8["notes"]))
 
     check("identifiers unchanged",
           ws.cell(row=r1["row"], column=2).value == "AMA-SP-PS-C-CLAMP: Hanger")

@@ -37,6 +37,9 @@ GENERIC_TYPE_WORDS = {"standard", "default", "typical", "normal", "type", "gener
 HIGH_THRESHOLD = 92.0
 MEDIUM_THRESHOLD = 78.0
 AMBIGUOUS_GAP = 3.0
+# An identical family name with a different size is the same family, so it must
+# rank above any record that only shares the generic core word.
+FAMILY_NAME_MATCH_SCORE = 98.0
 
 # No leading \b: sizes are often glued to a word ("BallValve63mm").
 _SIZE_RE = re.compile(r"\d+(\.\d+)?\s*(mm|cm|m|in|inch|\"|dn)\b")
@@ -150,6 +153,14 @@ def score_pair(target_value, record):
     r_mats = set(record.get("materials", []))
     if t_mats and r_mats and t_mats.isdisjoint(r_mats):
         return 0.0
+
+    # Same name before the colon means the same family even when the size or
+    # thickness in the type differs; a different component sharing the generic
+    # core word ("valve", "fitting") must never tie with it.
+    t_family, _ = split_family_type(target_value)
+    r_family, _ = split_family_type(record.get("family_and_type_raw", r_norm))
+    if t_family and r_family and normalize(t_family) == normalize(r_family):
+        return FAMILY_NAME_MATCH_SCORE
 
     t_cores = t_info["cores"]
     r_cores = record.get("cores") or ([record["core"]] if record.get("core") else [])

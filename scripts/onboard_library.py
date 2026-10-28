@@ -9,6 +9,7 @@ and prints a summary the user must approve before the engine goes live.
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -25,11 +26,14 @@ IDENTIFIER_ROLES = {"guid", "element_id", "category", "family_and_type"}
 BUILDING_ROLES = {"building_code", "zone", "room"}
 INSTANCE_ROLES = {"ama_element_id", "ama_bim_tag", "ama_asset_code"}
 
-# A constant must be (a) one single value and (b) present on nearly every row —
-# sparse category-specific columns (e.g. OmniClass on 69% of rows) are NOT constants.
-CONSTANT_COVERAGE = 0.95
-# Neutral constants are safe on any project; everything else is project-bound
-# and is left blank unless the user supplies it per file.
+# A column is a global constant when every non-blank library row agrees on one
+# value, ignoring letter case. Blanks are missing data, not a conflict, so a
+# column that is only partly filled (OmniClass codes) still counts — this is
+# how the reference workbook behaves. A minimum support keeps a single stray
+# value from being spread over the whole schedule.
+CONSTANT_MIN_SUPPORT = 0.05
+CONSTANT_MIN_FAMILIES = 3
+# Neutral constants are safe on any project; everything else is project-bound.
 NEUTRAL_VALUES = {"n/a", "na", "yes", "no", "none", "-"}
 
 # Verified instance-tag pattern: HEAD-<row Element ID>, e.g. SPW-CTK-2960268.
@@ -78,22 +82,30 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
 
     data_rows = [r for r in raw_rows if fam_value(r[3])]
 
-    # Constants need ONE distinct non-blank value AND near-full coverage.
-    # Neutral values auto-apply on any project; project-bound values are
-    # reported separately and left blank unless the user provides them.
+    # Constants need ONE distinct non-blank value, ignoring case, with enough
+    # support to be trusted. Neutral values auto-apply on any project;
+    # project-bound values are reported separately and also applied.
     distinct = {h: set() for h in all_headers}
+    spellings = {h: Counter() for h in all_headers}
+    fam_seen = {h: set() for h in all_headers}
     nonblank = {h: 0 for h in all_headers}
     for _, _, _, row in data_rows:
+        fam_key = matchers.normalize(fam_value(row))
         for h in all_headers:
             v = row.get(h)
             if v not in (None, ""):
-                distinct[h].add(str(v).strip())
+                distinct[h].add(str(v).strip().lower())
+                spellings[h][str(v).strip()] += 1
+                fam_seen[h].add(fam_key)
                 nonblank[h] += 1
     total = max(1, len(data_rows))
     constants, project_constants = {}, {}
     for h, vals in distinct.items():
-        if len(vals) == 1 and nonblank[h] / total >= CONSTANT_COVERAGE:
-            value = next(iter(vals))
+        if wio.column_role(h) in BUILDING_ROLES:
+            continue
+        if len(vals) == 1 and nonblank[h] / total >= CONSTANT_MIN_SUPPORT \
+                and len(fam_seen[h]) >= CONSTANT_MIN_FAMILIES:
+            value = spellings[h].most_common(1)[0][0]
             if value.strip().lower() in NEUTRAL_VALUES:
                 constants[h] = value
             else:
@@ -139,9 +151,10 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
             role = wio.column_role(h)
             if role in IDENTIFIER_ROLES or role in BUILDING_ROLES:
                 continue
-            # Instance numbers/tags are generated or left blank at fill time,
-            # so their per-row values only create noise and false conflicts.
-            if role in ("ama_bim_tag", "ama_element_id", "ama_activity_id"):
+            # Element numbers and tags belong to one element, so they stay out.
+            # Activity codes are system-level: the reference workbook carries
+            # them per family, so they are kept and dropped only on conflict.
+            if role in ("ama_bim_tag", "ama_element_id"):
                 continue
             if v not in (None, ""):
                 values[h] = v
@@ -154,6 +167,8 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
                     conflicts.append({"family": fam_val, "column": h,
                                       "kept": str(existing["values"][h]), "dropped": str(v),
                                       "source": f"{fname}/{sheet} row {rno}"})
+                    if wio.column_role(h) == "ama_activity_id":
+                        existing.setdefault("drop_values", set()).add(h)
                 else:
                     existing["values"].setdefault(h, v)
             if tag_head and not existing.get("tag_head"):
@@ -171,6 +186,10 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
             "values": values,
             "source": {"file": fname, "sheet": sheet, "row": rno},
         }
+
+    for rec in families.values():
+        for h in rec.pop("drop_values", set()):
+            rec["values"].pop(h, None)
 
     core_table = {}
     for key, rec in families.items():
