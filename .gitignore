@@ -11,3 +11,5 @@ build/
 dist/
 *.spec
 ExcelFill.exe
+.coverage
+cov.json
