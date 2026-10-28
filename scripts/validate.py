@@ -55,6 +55,9 @@ def validate(original_path, output_path, index, fill_results):
         id_letters = {l: h for l, h in nheaders.items()
                       if wio.column_role(h) in ("guid", "element_id", "category", "family_and_type")}
         const_letters = {l: h for l, h in mapping.items() if h in index["constants"]}
+        project_const_letters = {l: h for l, h in mapping.items()
+                                 if h in index.get("project_constants", {})
+                                 and wio.column_role(nheaders[l]) not in ("building_code", "zone", "room")}
         asset_letter = next((l for l, h in nheaders.items()
                              if wio.column_role(h) == "ama_asset_code"), None)
 
@@ -75,6 +78,15 @@ def validate(original_path, output_path, index, fill_results):
                 val = wio.get_cell(nws, row, letter)
                 if str(val or "").strip() != index["constants"][h]:
                     errors.append(f"{nws.title} row {row}: constant {h} missing or wrong")
+
+            # 2b) project constants travel with the approved library values,
+            #     but a formula the engine must not touch stays exempt.
+            for letter, h in project_const_letters.items():
+                cell = nws[f"{letter}{row}"]
+                if cell.data_type == "f":
+                    continue
+                if str(cell.value or "").strip() != index["project_constants"][h]:
+                    errors.append(f"{nws.title} row {row}: project constant {h} missing or wrong")
 
             # 3) every family-specific value exists in the matched record
             rec = index["families"].get(res.get("record_id") or "")

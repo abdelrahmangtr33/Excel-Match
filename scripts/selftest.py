@@ -190,8 +190,8 @@ def main():
           ws.cell(row=r1["row"], column=col("AMA_AssetCode")).value == "N/A")
     check("zone stays blank without user input",
           ws.cell(row=r1["row"], column=col("AMA_Planning_Zone")).value in (None, ""))
-    check("contract code stays blank (project constant)",
-          ws.cell(row=r1["row"], column=col("AMA_ContractCode")).value in (None, ""))
+    check("contract code copied from the approved project constants",
+          ws.cell(row=r1["row"], column=col("AMA_ContractCode")).value == "017C51")
 
     r5 = by_id["T-005"]
     check("NO_MATCH row has no family data",

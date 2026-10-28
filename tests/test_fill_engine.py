@@ -111,7 +111,39 @@ class FillEngineSafetyTests(unittest.TestCase):
                                     ("AMA_OperationRoomNumber", "R-003")]:
                     with self.subTest(row=row, column=name):
                         self.assertEqual(wb.active[self.address(name, row)].value, value)
-                self.assertIsNone(wb.active[self.address("AMA_ContractCode", row)].value)
+                self.assertEqual(wb.active[self.address("AMA_ContractCode", row)].value, "017C51")
+
+    def test_project_constants_from_the_index_are_written_to_every_row(self):
+        report = self.run_fill()
+        self.assertEqual(report["project_constants_applied"], {"AMA_ContractCode": "017C51"})
+        with closing(load_workbook(report["output"])) as wb:
+            for row in range(3, 12):
+                tier = report["results"][row - 3]["tier"]
+                with self.subTest(row=row, tier=tier):
+                    self.assertEqual(wb.active[self.address("AMA_ContractCode", row)].value, "017C51")
+
+    def test_library_location_values_stay_out_of_the_project_constant_transfer(self):
+        report = self.run_fill()
+        self.assertNotIn("AMA_Planning_Zone", report["project_constants_applied"])
+        with closing(load_workbook(report["output"])) as wb:
+            for row in range(3, 12):
+                with self.subTest(row=row):
+                    self.assertIsNone(wb.active[self.address("AMA_Planning_Zone", row)].value)
+                    self.assertIsNone(wb.active[self.address("AMA_BuildingCode", row)].value)
+                    self.assertIsNone(wb.active[self.address("AMA_OperationRoomNumber", row)].value)
+
+    def test_user_zone_input_beats_the_library_project_constant(self):
+        report = self.run_fill(zone="Z-02")
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_Planning_Zone", 3)].value, "Z-02")
+
+    def test_existing_project_constant_value_is_replaced_by_the_index_value(self):
+        self.set_cells(self.target, {self.address("AMA_ContractCode"): "OTHER-PROJECT"})
+        report = self.run_fill()
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_ContractCode", 3)].value, "017C51")
+        self.assertIn("AMA_ContractCode", report["project_constants_applied"])
+        self.assertNotIn("AMA_ContractCode", report["results"][0]["filled"])
 
     def test_formula_values_are_not_overwritten_or_reported_as_copies(self):
         cells = {self.address("Material"): '=IF(1=1,"Steel","")',

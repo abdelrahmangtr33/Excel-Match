@@ -50,8 +50,11 @@ python scripts/fill_engine.py <target.xlsx> [--building X] [--zone Y] [--room Z]
 - HIGH matches are applied. MEDIUM matches are applied AND flagged in the
   report for review. AMBIGUOUS and NO_MATCH rows stay blank and are listed.
 - Neutral constants (N/A / Yes / No) are applied to EVERY row. Project-bound
-  constants (contract codes, level, zone, model numbers...) stay blank on new
-  files unless the user supplies them — the engine reports them.
+  constants from the approved index (contract code, discipline, level, model
+  number, program/project code, subsystem...) are ALSO applied to EVERY row and
+  listed under "project_constants_applied" in the report. Exception: building,
+  zone and room columns never take library values — they come from the caller
+  only, and stay blank when not supplied.
 - Identifiers (`GUID`, `Element ID`, `Category`, `Family and Type`) are never
   overwritten. `AMA_BIM_Tag` is GENERATED as `[verified family head]-[target
   Element ID]` (e.g. `SPW-CTK-2960268`) only when the library proves that

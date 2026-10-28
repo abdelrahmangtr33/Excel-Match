@@ -62,10 +62,12 @@ def fill_sheet(ws, index, building, zone, room, report):
                      if l in mapping and mapping[l] in index["constants"]}
     project_const_letters = {l: mapping[l] for l in headers
                              if l in mapping
-                             and mapping[l] in index.get("project_constants", {})}
+                             and mapping[l] in index.get("project_constants", {})
+                             and wio.column_role(headers[l]) not in ("building_code", "zone", "room")}
     building_letters = {l: wio.column_role(headers[l]) for l in headers
                         if wio.column_role(headers[l]) in ("building_code", "zone", "room")}
     skip_cells = wio.merged_non_anchor_cells(ws)
+    applied_project = {}
 
     results = []
     for row in wio.data_rows(ws, header_row):
@@ -91,11 +93,12 @@ def fill_sheet(ws, index, building, zone, room, report):
             else:
                 res["notes"].append(f"blank: {headers[letter]} (not provided)")
 
-        # Project-bound constants stay blank on other projects unless they are
-        # building fields the caller just supplied.
+        # Project-bound constants come from the approved index. The library's
+        # own building/zone/room values never travel — those stay user input.
         for letter, lib_header in project_const_letters.items():
-            if letter not in building_letters:
-                res["notes"].append(f"blank: {lib_header} (project-specific value)")
+            value = index["project_constants"][lib_header]
+            if wio.write_cell(ws, row, letter, value, skip_cells):
+                applied_project[lib_header] = value
 
         scored = matchers.classify(fam_val, index["families"])
         tier, chosen = matchers.decide(scored)
@@ -150,6 +153,8 @@ def fill_sheet(ws, index, building, zone, room, report):
                 else:
                     res["notes"].append("blank: AMA_BIM_Tag (no verified pattern or no Element ID)")
         results.append(res)
+    if applied_project:
+        report["project_constants_applied"].update(applied_project)
     return results
 
 
@@ -161,6 +166,7 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
 
     report = {"target": str(target_path), "rows": 0, "high": 0, "medium": 0,
               "ambiguous": 0, "no_match": 0, "constants": index["constants"],
+              "project_constants_applied": {},
               "unmapped_columns": [], "sheets_skipped": [],
               "results": [], "validation_errors": []}
 
@@ -213,6 +219,12 @@ def render_report(report):
         lines.append("")
         lines.append("الأعمدة ثابتة القيمة (اتطبقت على كل الصفوف):")
         for h, v in report["constants"].items():
+            lines.append(f"  {h} = {v}")
+    applied = report.get("project_constants_applied") or {}
+    if applied:
+        lines.append("")
+        lines.append("ثوابت المشروع المنقولة من الفهرس المعتمد (اتطبقت على كل الصفوف):")
+        for h, v in applied.items():
             lines.append(f"  {h} = {v}")
     medium_rows = [r for r in report["results"] if r["tier"] == "MEDIUM"]
     if medium_rows:
