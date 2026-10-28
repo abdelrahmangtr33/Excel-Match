@@ -13,8 +13,8 @@ MASTER = Path(__file__).resolve().parent.parent
 RUNTIME = Path(r"C:\Users\BinTaleb\.qoder\skills\excel-match-v1")
 
 EXCLUDE_DIRS = {".git", "__pycache__", "run", "dist", "build", "node_modules",
-                ".qoder"}
-EXCLUDE_FILES = {"ExcelFill.exe"}
+                ".qoder", ".venv-cov", "cov_html", "cov_annotate"}
+EXCLUDE_FILES = {"ExcelFill.exe", ".coverage", "cov.json"}
 EXCLUDE_SUFFIXES = {".pyc"}
 
 
