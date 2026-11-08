@@ -76,6 +76,11 @@ def validate(original_path, output_path, index, fill_results):
                                  and wio.column_role(nheaders[l]) not in ("building_code", "zone", "room")}
         asset_letter = next((l for l, h in nheaders.items()
                              if wio.column_role(h) == "ama_asset_code"), None)
+        mirror_letter = next((l for l, h in nheaders.items()
+                              if wio.column_role(h) == "ama_element_id"), None)
+        own_elem_letter = next((l for l, h in nheaders.items()
+                                if wio.column_role(h) == "element_id"), None)
+        skip_cells = wio.merged_non_anchor_cells(nws)
 
         for row in wio.data_rows(nws, nheader):
             res = results.get((nws.title, row))
@@ -125,6 +130,30 @@ def validate(original_path, output_path, index, fill_results):
                                        for r in recs):
                         errors.append(f"{nws.title} row {row}: {h} not proven by the library")
 
+            recs = candidate_records(index, res)
+            for letter, lib_header in mapping.items():
+                role = wio.column_role(nheaders[letter])
+                if role in ("guid", "element_id", "category", "family_and_type",
+                            "ama_element_id", "ama_bim_tag") or role in LOCATION_ROLES:
+                    continue
+                if lib_header in index["constants"] or lib_header in index.get("project_constants", {}):
+                    continue
+                cell = nws[f"{letter}{row}"]
+                if (row, cell.column) in skip_cells or ows[f"{letter}{row}"].data_type == "f":
+                    continue
+                values = [rec["values"].get(lib_header) for rec in recs]
+                if not values or any(value in (None, "") for value in values):
+                    continue
+                expected = values[0]
+                if any(value != expected for value in values):
+                    continue
+                if role == "ama_asset_code":
+                    if str(expected).strip().upper() != "N/A":
+                        continue
+                    expected = "N/A"
+                if cell.value != expected:
+                    errors.append(f"{nws.title} row {row}: {nheaders[letter]} missing or wrong in saved output")
+
             # 4) NO_MATCH rows carry no family-specific data
             if res["tier"] == "NO_MATCH" and res["filled"]:
                 errors.append(f"{nws.title} row {row}: NO_MATCH row has filled values")
@@ -141,6 +170,22 @@ def validate(original_path, output_path, index, fill_results):
                     segs = re.findall(r"[A-Za-z0-9]+\.\d+", str(val))
                     if len(segs) != len(set(segs)):
                         errors.append(f"{nws.title} row {row}: duplicated asset-code segment {val!r}")
+
+            # 7) AMA_ElementID mirrors the row's own Element ID, unless the
+            #    original file already carried a value worth preserving.
+            if mirror_letter and own_elem_letter:
+                cell = nws[f"{mirror_letter}{row}"]
+                if (row, cell.column) not in skip_cells and cell.data_type != "f":
+                    before = wio.get_cell(ows, row, mirror_letter) \
+                        if mirror_letter in oheaders else None
+                    own = wio.get_cell(ows, row, own_elem_letter)
+                    if before not in (None, "") or own in (None, ""):
+                        if str(before or "") != str(cell.value or ""):
+                            errors.append(f"{nws.title} row {row}: "
+                                          "existing AMA_ElementID changed")
+                    elif cell.value != own:
+                        errors.append(f"{nws.title} row {row}: "
+                                      "AMA_ElementID must mirror the row's Element ID")
 
     orig_wb.close()
     out_wb.close()

@@ -1,9 +1,11 @@
 import hashlib
+import json
 import sys
 import tempfile
 import unittest
 from contextlib import closing
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,6 +21,7 @@ import matchers
 import onboard_library
 import selftest
 import validate
+import workbook_io as wio
 
 
 class FillEngineSafetyTests(unittest.TestCase):
@@ -99,13 +102,18 @@ class FillEngineSafetyTests(unittest.TestCase):
         })
         report = self.run_fill()
         protected = ["Element ID", "Family and Type", "Category", "GUID",
-                     "AMA_ElementID", "Extra Notes"]
+                     "Extra Notes"]
         with closing(load_workbook(self.target)) as source, closing(load_workbook(report["output"])) as output:
             for row in range(3, 12):
                 for name in protected:
                     with self.subTest(row=row, column=name):
                         address = self.address(name, row)
                         self.assertEqual(output.active[address].value, source.active[address].value)
+            self.assertEqual(output.active["G3"].value, "0012345")
+            for row in range(4, 12):
+                with self.subTest(row=row, column="AMA_ElementID"):
+                    self.assertEqual(output.active[self.address("AMA_ElementID", row)].value,
+                                     source.active[self.address("Element ID", row)].value)
             self.assertEqual(output.active["A3"].data_type, "s")
             self.assertEqual(output.active["F3"].value, "SPW-HS-0001234567890123456789")
 
@@ -148,6 +156,255 @@ class FillEngineSafetyTests(unittest.TestCase):
         self.assertEqual(report["results"][0]["filled"]["AMA_Activity_ID"], "ACT-10")
         with closing(load_workbook(report["output"])) as wb:
             self.assertEqual(wb.active[self.address("AMA_Activity_ID", 3)].value, "ACT-10")
+
+    def test_activity_transfer_accepts_export_metadata_header_variants(self):
+        for header in ("AMA_Activity_ID\rString\rInstance\rData",
+                       "AMA_Activity_ID String Instance Data",
+                       "AMA_Activity_ID\nString\nInstance\nData"):
+            with self.subTest(header=header):
+                self.set_cells(self.target, {self.address("AMA_Activity_ID", 2): header})
+                with closing(load_workbook(self.target)) as original:
+                    saved_header = original.active[self.address("AMA_Activity_ID", 2)].value
+                report = self.run_fill()
+                with closing(load_workbook(report["output"])) as wb:
+                    self.assertEqual(wb.active[self.address("AMA_Activity_ID")].value, "ACT-10")
+                    self.assertEqual(wb.active[self.address("AMA_Activity_ID", 2)].value, saved_header)
+
+    def test_sparse_header_is_not_replaced_by_a_denser_data_row(self):
+        with closing(load_workbook(self.target)) as wb:
+            for row in range(3, 12):
+                for col in range(20, 60):
+                    wb.active.cell(row, col, "User data without a heading")
+            wb.save(self.target)
+        report = self.run_fill()
+        self.assertEqual(report["rows"], 9)
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_Activity_ID")].value, "ACT-10")
+            self.assertEqual(wb.active["T3"].value, "User data without a heading")
+
+    def test_numbered_types_keep_their_own_activity_codes(self):
+        with closing(load_workbook(self.library_path)) as wb:
+            for number in (1, 2):
+                wb.active.append(selftest.lib_row(
+                    f"Equipment: Type {number}", f"L200{number}", "Mechanical",
+                    "Steel", "SPW-EQ", f"ACT-TYPE{number}"))
+            wb.save(self.library_path)
+        self.index, _ = onboard_library.build_index(self.library, self.index_path)
+        self.set_cells(self.target, {"B3": "Equipment: Type 1", "B4": "Equipment: Type 2"})
+        report = self.run_fill()
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_Activity_ID", 3)].value, "ACT-TYPE1")
+            self.assertEqual(wb.active[self.address("AMA_Activity_ID", 4)].value, "ACT-TYPE2")
+        self.assertEqual([r["score"] for r in report["results"][:2]], [100.0, 100.0])
+
+    def test_same_sheet_name_in_second_reference_does_not_erase_first_headers(self):
+        wb = Workbook()
+        wb.active.title = "Schedule A"
+        wb.active.append(["Family and Type", "Element ID", "Extra parameter"])
+        wb.active.append(["Other device: Standard", "L9999", "Verified"])
+        wb.save(self.library / "second.xlsx")
+        wb.close()
+        self.rebuild_index()
+        report = self.run_fill()
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_Activity_ID")].value, "ACT-10")
+        self.assertIn("Extra parameter", self.index["columns"])
+
+    def test_equivalent_reference_headers_share_the_same_transfer_column(self):
+        wb = Workbook()
+        wb.active.title = "Other schedule"
+        wb.active.append(["Family and Type", "Element ID", "ama activity id"])
+        wb.active.append(["Different device: Standard", "L9999", "ACT-SECOND"])
+        wb.save(self.library / "second.xlsx")
+        wb.close()
+        self.rebuild_index()
+        self.set_cells(self.target, {"B3": "Different device: Standard"})
+        report = self.run_fill()
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_Activity_ID")].value, "ACT-SECOND")
+
+    def test_family_values_keep_their_source_data_types(self):
+        self.set_cells(self.library_path, {"Q2": "AMA_Capacity", "Q3": 12.5})
+        self.set_cells(self.target, {"Q2": "AMA_Capacity"})
+        self.rebuild_index()
+        report = self.run_fill()
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active["Q3"].value, 12.5)
+            self.assertEqual(wb.active["Q3"].data_type, "n")
+
+    def test_activity_code_is_copied_without_trimming_source_text(self):
+        self.set_cells(self.library_path, {"I3": " 0001-ACT "})
+        self.rebuild_index()
+        report = self.run_fill()
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_Activity_ID")].value, " 0001-ACT ")
+
+    def test_compound_valve_name_transfers_activity_from_only_that_component(self):
+        with closing(load_workbook(self.library_path)) as wb:
+            for size in (75, 110):
+                wb.active.append(selftest.lib_row(
+                    f"ABT_WF_PA_Butterfly_Valve_UPVC_GF+: DN{size}", f"L{size}",
+                    "Plumbing", "PVC", "SPW-BF", "ACT-BUTTERFLY"))
+            wb.active.append(selftest.lib_row(
+                "AMA-SP-PA-Solenoid-VALVE: Solenoidal Valve-32mm", "L0032",
+                "Plumbing", "PVC", "SPW-SV", "ACT-SOLENOID"))
+            wb.save(self.library_path)
+        self.rebuild_index()
+        self.set_cells(self.target, {
+            "B3": "Plumbing_Valves_Astralpool-Fluidra_BUTTERFLY-VALVE: 32616-BUTTERFLY VALVE DN100"})
+        report = self.run_fill()
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_Activity_ID")].value, "ACT-BUTTERFLY")
+            self.assertEqual(wb.active[self.address("Material")].value, "PVC")
+
+    def test_uv_component_is_not_discarded_as_a_project_prefix(self):
+        with closing(load_workbook(self.library_path)) as wb:
+            wb.active.append(selftest.lib_row(
+                "ABT_UV-20_spa: ABT_UV Unit_RW", "L0030", "Mechanical",
+                "Stainless Steel", "SPW-UV", "ACT-UV"))
+            wb.save(self.library_path)
+        self.rebuild_index()
+        self.set_cells(self.target, {"B3": "ABT_UV_30: UV_340"})
+        report = self.run_fill()
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_Activity_ID")].value, "ACT-UV")
+
+    def test_selected_reference_file_overrides_stored_index_without_modifying_it(self):
+        selected = self.root / "selected.xlsx"
+        selftest.build_library(selected)
+        self.set_cells(selected, {"I3": "SELECTED-ACTIVITY"})
+        index_before = self.index_path.read_bytes()
+        source_before = selected.read_bytes()
+        report = self.run_fill(reference_path=selected)
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_Activity_ID")].value, "SELECTED-ACTIVITY")
+        self.assertEqual(report["library_sources"], ["selected.xlsx"])
+        self.assertEqual(self.index_path.read_bytes(), index_before)
+        self.assertEqual(selected.read_bytes(), source_before)
+
+    def test_missing_selected_reference_never_falls_back_to_the_stored_library(self):
+        with self.assertRaises((FileNotFoundError, SystemExit)):
+            fill_engine.run(self.target, index_path=self.index_path,
+                            reference_path=self.root / "missing.xlsx")
+        self.assertFalse(self.target.with_name("target_filled.xlsx").exists())
+
+    def test_reference_with_date_cells_serializes_and_fills(self):
+        selected = self.root / "dated.xlsx"
+        selftest.build_library(selected)
+        self.set_cells(selected, {"I3": "SELECTED-ACTIVITY", "P2": "Install_Date",
+                                  "P3": datetime(2020, 1, 2)})
+        report = self.run_fill(reference_path=selected)
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_Activity_ID")].value,
+                             "SELECTED-ACTIVITY")
+        index_path = self.root / "dated-index.json"
+        index, _ = onboard_library.build_index(selected, index_path)
+        reloaded = json.loads(index_path.read_text(encoding="utf-8"))
+        self.assertEqual(index, reloaded)
+        key = matchers.normalize("AMA-SP-PS-Hange-Unistrut-Support: Hanger")
+        self.assertEqual(index["families"][key]["values"]["Install_Date"],
+                         "2020-01-02T00:00:00")
+
+    def test_preamble_family_label_does_not_steal_the_header_row(self):
+        preamble = self.root / "preamble.xlsx"
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Target Sheet"
+        ws["A1"] = "Family:"
+        ws["A3"] = "Family and Type"
+        ws["B3"] = "AMA_Activity_ID"
+        ws["A4"] = "AMA-SP-PS-Hange-Unistrut-Support: Hanger"
+        wb.save(preamble)
+        wb.close()
+        with closing(load_workbook(preamble)) as wb:
+            self.assertEqual(wio.detect_header_row(wb["Target Sheet"]), 3)
+        report = fill_engine.run(preamble, index_path=self.index_path)
+        self.assertEqual(report["validation_errors"], [])
+        self.assertEqual(report["unmapped_columns"], [])
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb["Target Sheet"]["B4"].value, "ACT-10")
+
+    def test_sparse_two_column_header_still_detected(self):
+        sparse = self.root / "sparse.xlsx"
+        wb = Workbook()
+        ws = wb.active
+        ws["A1"] = "Family and Type"
+        ws["B1"] = "Notes"
+        ws["A2"] = "X: Y"
+        ws["B2"] = "n"
+        wb.save(sparse)
+        wb.close()
+        with closing(load_workbook(sparse)) as wb:
+            self.assertEqual(wio.detect_header_row(wb.active), 1)
+
+    def test_flattened_header_without_trailing_token_is_stripped(self):
+        self.assertEqual(wio.header_first_line("AMA_Activity_ID String Instance"),
+                         "AMA_Activity_ID")
+
+    def test_ama_element_id_mirrors_the_rows_own_element_id_on_every_tier(self):
+        report = self.run_fill()
+        with closing(load_workbook(self.target)) as wb:
+            own = {r: wb.active[self.address("Element ID", r)].value
+                   for r in range(3, 12)}
+        with closing(load_workbook(report["output"])) as wb:
+            for res in report["results"]:
+                with self.subTest(row=res["row"], tier=res["tier"]):
+                    self.assertEqual(wb.active[self.address("AMA_ElementID", res["row"])].value,
+                                     own[res["row"]])
+                    self.assertEqual(res["mirrored"]["AMA_ElementID"], own[res["row"]])
+        self.assertEqual(report["results"][4]["tier"], "NO_MATCH")
+        self.assertEqual(report["results"][7]["tier"], "MEDIUM")
+
+    def test_ama_element_id_preserves_existing_value_and_skips_blank_own(self):
+        self.set_cells(self.target, {self.address("AMA_ElementID", 3): "KEEP-ME",
+                                     self.address("Element ID", 4): None})
+        report = self.run_fill()
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("AMA_ElementID", 3)].value, "KEEP-ME")
+            self.assertEqual(wb.active[self.address("AMA_ElementID", 4)].value, None)
+        self.assertEqual(report["results"][1]["blank_fields"]["AMA_ElementID"],
+                         "missing_own_element_id")
+        summary = next(c for c in report["column_summary"] if c["header"] == "AMA_ElementID")
+        self.assertEqual(summary["reasons"].get("missing_own_element_id"), 1)
+
+    def test_validator_detects_removed_or_wrong_mirror_value(self):
+        report = self.run_fill()
+        address = self.address("AMA_ElementID", 3)
+        for bad in (None, "999"):
+            with self.subTest(bad=bad):
+                errors = self.validate_corruption(report, {address: bad}, report["results"])
+                self.assertTrue(any("AMA_ElementID" in e for e in errors), errors)
+
+    def test_constant_reference_identifiers_never_overwrite_target_identifiers(self):
+        self.set_cells(self.library_path, {f"C{row}": "Mechanical" for row in range(3, 15)})
+        self.rebuild_index()
+        report = self.run_fill()
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.active[self.address("Category", 4)].value, "Plumbing")
+        self.assertNotIn("Category", self.index["project_constants"])
+
+    def test_report_counts_actual_activity_cells_and_explains_each_blank(self):
+        report = self.run_fill()
+        summary = next(c for c in report["column_summary"] if c["header"] == "AMA_Activity_ID")
+        self.assertEqual(summary["populated"], 5)
+        self.assertEqual(summary["blank"], 4)
+        self.assertEqual(summary["reasons"], {
+            "no_match": 2, "candidate_disagreement": 1, "manual_review": 1})
+        self.assertEqual(report["results"][4]["blank_fields"]["AMA_Activity_ID"], "no_match")
+        self.assertEqual(report["results"][6]["blank_fields"]["AMA_Activity_ID"], "candidate_disagreement")
+        with closing(load_workbook(report["output"])) as wb:
+            self.assertEqual(wb.sheetnames, ["Target Sheet"])
+            self.assertEqual(wb.active.max_column, len(self.headers))
+
+    def test_report_distinguishes_missing_reference_value_from_missing_location(self):
+        self.set_cells(self.library_path, {"I3": None})
+        self.rebuild_index()
+        report = self.run_fill()
+        missing = report["results"][0]["blank_fields"]
+        self.assertEqual(missing["AMA_Activity_ID"], "missing_reference_value")
+        self.assertEqual(missing["AMA_BuildingCode"], "location_not_provided")
+        self.assertNotIn("AMA_ElementID", missing)
+        self.assertEqual(report["results"][0]["mirrored"]["AMA_ElementID"], "T-001")
 
     def test_library_building_values_never_take_the_place_of_user_input(self):
         report = self.run_fill()
@@ -376,6 +633,20 @@ class FillEngineSafetyTests(unittest.TestCase):
                 errors = self.validate_corruption(report, {"E11": value}, report["results"])
                 self.assertTrue(any("row 11: constant AMA_AirSupplyValue missing or wrong" in e for e in errors), errors)
 
+    def test_validator_detects_activity_missing_from_saved_output(self):
+        report = self.run_fill()
+        errors = self.validate_corruption(
+            report, {self.address("AMA_Activity_ID"): None}, report["results"])
+        self.assertTrue(any("AMA_Activity_ID" in error for error in errors), errors)
+
+    def test_validator_detects_activity_missing_from_output_and_report(self):
+        report = self.run_fill()
+        results = deepcopy(report["results"])
+        results[0]["filled"].pop("AMA_Activity_ID")
+        errors = self.validate_corruption(
+            report, {self.address("AMA_Activity_ID"): None}, results)
+        self.assertTrue(any("AMA_Activity_ID" in error for error in errors), errors)
+
     def test_validator_rejects_nonlibrary_values_in_engine_writes(self):
         report = self.run_fill()
         results = deepcopy(report["results"])
@@ -509,6 +780,23 @@ class FamilyNameRankingTests(unittest.TestCase):
         records = {"butterfly75": self._record("ABT_WF_PA_Butterfly_Valve_UPVC_GF+: DN75")}
         scored = matchers.classify("ABT_WF_PA_Butterfly_Valve_UPVC_GF+: DN 160", records)
         self.assertEqual(matchers.decide(scored), ("HIGH", "butterfly75"))
+
+    def test_specific_family_component_wins_over_a_reused_type_label(self):
+        records = {
+            "ball": self._record("ABT_WF_PA_BallValve: ME-PA-BallValve50mm"),
+            "nonreturn": self._record("ABT_WF_PA_Non -Return-Valve: ME-PA-BallValve50mm"),
+        }
+        scored = matchers.classify("OTHER_BallValve1: ME-PA-BallValve50", records)
+        tier, chosen = matchers.decide(scored)
+        self.assertEqual((tier, chosen), ("HIGH", "ball"))
+
+    def test_flange_adaptor_does_not_inherit_a_puddle_flange_record(self):
+        records = {"puddle": self._record("ABT_Puddle Flange: FET_PUDLE FLANGE")}
+        for target in ("FES_MEP_FLANGE_ADAPTOR: FLANGE ADAPTOR PVC-U",
+                       "FES_MEP_FLANGE: FLANGE"):
+            with self.subTest(target=target):
+                tier, _ = matchers.decide(matchers.classify(target, records))
+                self.assertNotEqual(tier, "HIGH")
 
     def test_exact_family_and_type_still_scores_a_hundred(self):
         records = self._records()

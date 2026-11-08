@@ -37,8 +37,10 @@ def canonical_header(name):
 
 
 def header_first_line(value):
-    """Headers may hold a description on a second line; keep the first."""
-    return str(value).split("\n")[0].strip()
+    lines = str(value or "").strip().splitlines()
+    first = lines[0].strip() if lines else ""
+    return re.sub(r"\s+(?:String|Integer|Double|ElementId)\s+(?:Instance|Type)(?:\s+.+)?$",
+                  "", first, flags=re.IGNORECASE)
 
 
 def _is_metadata_cell(value):
@@ -49,6 +51,13 @@ def _is_metadata_cell(value):
 def detect_header_row(ws):
     """First row whose fill density matches the data that follows it."""
     best_row, best_count = 1, 0
+    for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, MAX_HEADER_SCAN)):
+        recognized = {role for role in (
+            column_role(header_first_line(c.value)) for c in row
+            if c.value not in (None, "") and not _is_metadata_cell(c.value)) if role}
+        # A lone "Family:" title cell above the real headers is not a header row.
+        if "family_and_type" in recognized and len(recognized) >= 2:
+            return row[0].row
     for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, MAX_HEADER_SCAN)):
         count = sum(1 for c in row
                     if c.value not in (None, "") and not _is_metadata_cell(c.value))

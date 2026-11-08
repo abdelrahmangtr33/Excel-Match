@@ -3,18 +3,21 @@
 CLI:  python scripts/fill_engine.py <target.xlsx> [--building X] [--zone Y] [--room Z]
 Also importable: run(...) -> report dict (used by app.py and selftest.py).
 
-Reads ONLY the precomputed index — never the library workbooks.
+Reads the precomputed index, or a temporary index built from a user-selected
+reference workbook; the stored library workbooks are never read directly.
 """
 
 import argparse
 import json
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from openpyxl import load_workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import matchers
+import onboard_library
 import validate as validate_mod
 import workbook_io as wio
 
@@ -53,8 +56,8 @@ def _agreed_value(records, lib_header):
         val = rec.get("values", {}).get(lib_header)
         if val in (None, ""):
             return None
-        values.append(str(val).strip())
-    return values[0] if len(set(values)) == 1 else None
+        values.append(val)
+    return values[0] if values and all(value == values[0] for value in values) else None
 
 
 def fill_sheet(ws, index, building, zone, room, report):
@@ -74,6 +77,8 @@ def fill_sheet(ws, index, building, zone, room, report):
         return []
     elem_letter = next((l for l, h in headers.items()
                         if wio.column_role(h) == "element_id"), None)
+    ama_elem_letter = next((l for l, h in headers.items()
+                            if wio.column_role(h) == "ama_element_id"), None)
 
     const_letters = {l: mapping[l] for l in headers
                      if l in mapping and mapping[l] in index["constants"]
@@ -86,6 +91,11 @@ def fill_sheet(ws, index, building, zone, room, report):
                         if wio.column_role(headers[l]) in ("building_code", "zone", "room")}
     skip_cells = wio.merged_non_anchor_cells(ws)
     applied_project = {}
+    column_counts = {
+        letter: {"sheet": ws.title, "column": letter, "header": header,
+                 "populated": 0, "blank": 0, "reasons": {}}
+        for letter, header in headers.items()
+        if wio.column_role(header) not in ("guid", "element_id", "category", "family_and_type")}
 
     results = []
     for row in wio.data_rows(ws, header_row):
@@ -97,7 +107,8 @@ def fill_sheet(ws, index, building, zone, room, report):
                "element_id": (str(wio.get_cell(ws, row, elem_letter)).strip()
                               if elem_letter and wio.get_cell(ws, row, elem_letter) is not None else ""),
                "tier": None, "record_id": None, "score": None,
-               "candidates": [], "filled": {}, "generated": {}, "notes": []}
+               "candidates": [], "filled": {}, "generated": {}, "mirrored": {},
+               "notes": []}
 
         # Neutral constants land on EVERY row, matched or not.
         for letter, lib_header in const_letters.items():
@@ -117,6 +128,15 @@ def fill_sheet(ws, index, building, zone, room, report):
             value = index["project_constants"][lib_header]
             if wio.write_cell(ws, row, letter, value, skip_cells):
                 applied_project[lib_header] = value
+
+        # Approved rule: AMA_ElementID mirrors this row's own Element ID on
+        # every tier; it never travels from another element's record.
+        if ama_elem_letter and elem_letter:
+            own = wio.get_cell(ws, row, elem_letter)
+            if own not in (None, "") \
+                    and wio.get_cell(ws, row, ama_elem_letter) in (None, "") \
+                    and wio.write_cell(ws, row, ama_elem_letter, own, skip_cells):
+                res["mirrored"][headers[ama_elem_letter]] = own
 
         scored = matchers.classify(fam_val, index["families"])
         tier, chosen = matchers.decide(scored)
@@ -152,8 +172,6 @@ def fill_sheet(ws, index, building, zone, room, report):
                         or lib_header in index.get("project_constants", {}):
                     continue
                 if role in NEVER_FILL:
-                    if tier == "HIGH":
-                        res["notes"].append(f"blank: {t_head} ({NEVER_FILL[role]})")
                     continue
                 if role == "ama_bim_tag":
                     continue  # generated below, never copied
@@ -162,7 +180,7 @@ def fill_sheet(ws, index, building, zone, room, report):
                     continue
                 if role in INSTANCE_NA_OK:
                     # Instance-specific: only a proven all-N/A pattern is safe.
-                    if val.strip().upper() == "N/A":
+                    if str(val).strip().upper() == "N/A":
                         if wio.write_cell(ws, row, letter, "N/A", skip_cells):
                             res["filled"][t_head] = "N/A"
                     elif tier == "HIGH":
@@ -184,21 +202,63 @@ def fill_sheet(ws, index, building, zone, room, report):
                     res["notes"].append("blank: AMA_BIM_Tag (no verified pattern or no Element ID)")
         elif tier == "MEDIUM":
             res["notes"].append("blank: MEDIUM match left for manual review")
+        res["blank_fields"] = {}
+        for letter, counts in column_counts.items():
+            cell = ws[f"{letter}{row}"]
+            if cell.value not in (None, ""):
+                counts["populated"] += 1
+                continue
+            header = headers[letter]
+            role = wio.column_role(header)
+            lib_header = mapping.get(letter)
+            if (row, cell.column) in skip_cells:
+                reason = "merged_cell"
+            elif role in LOCATION_ROLES:
+                reason = "location_not_provided"
+            elif role in NEVER_FILL:
+                reason = "missing_own_element_id"
+            elif lib_header is None:
+                reason = "unmapped_column"
+            elif tier == "NO_MATCH":
+                reason = "no_match"
+            elif tier == "MEDIUM":
+                reason = "manual_review"
+            elif role == "ama_bim_tag":
+                reason = "unverified_instance_pattern"
+            elif role == "ama_asset_code" and _agreed_value(records, lib_header) is not None:
+                reason = "instance_value_not_transferable"
+            elif any(rec["values"].get(lib_header) in (None, "") for rec in records):
+                reason = "missing_reference_value"
+            else:
+                reason = "candidate_disagreement"
+            res["blank_fields"][header] = reason
+            counts["blank"] += 1
+            counts["reasons"][reason] = counts["reasons"].get(reason, 0) + 1
         results.append(res)
+    report["column_summary"].extend(column_counts.values())
     if applied_project:
         report["project_constants_applied"].update(applied_project)
     return results
 
 
 def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
-        index_path=None):
+        index_path=None, reference_path=None):
     target_path = Path(target_path)
-    index = load_index(Path(index_path) if index_path
-                       else Path(skill_dir) / "index" / "library_index.json")
+    if reference_path:
+        reference_path = Path(reference_path)
+        if not reference_path.is_file():
+            raise FileNotFoundError("ملف المرجع المحدد غير موجود: " + str(reference_path))
+        with TemporaryDirectory(prefix="excel-reference-") as directory:
+            index, _ = onboard_library.build_index(reference_path, Path(directory) / "index.json")
+    else:
+        index = load_index(Path(index_path) if index_path
+                           else Path(skill_dir) / "index" / "library_index.json")
 
     report = {"target": str(target_path), "rows": 0, "high": 0, "medium": 0,
               "ambiguous": 0, "no_match": 0, "constants": index["constants"],
-              "project_constants_applied": {},
+              "library_sources": index["generated_from"],
+              "reference_path": str(reference_path) if reference_path else None,
+              "column_summary": [], "project_constants_applied": {},
               "unmapped_columns": [], "sheets_skipped": [],
               "results": [], "validation_errors": []}
 
@@ -243,10 +303,30 @@ def render_report(report):
     lines.append("تقرير التعبئة")
     lines.append("=" * 50)
     lines.append(f"إجمالي الصفوف: {report['rows']}")
-    lines.append(f"اتملت بثقة عالية: {report['high']}")
-    lines.append(f"اتملت بثقة متوسطة: {report['medium']}")
-    lines.append(f"غامض (اتساب فاضي): {report['ambiguous']}")
-    lines.append(f"غير موجود (اتساب فاضي): {report['no_match']}")
+    lines.append(f"مطابقة مؤكدة: {report['high']}")
+    lines.append(f"مطابقة متوسطة للمراجعة، دون نقل بيانات العائلة: {report['medium']}")
+    lines.append(f"مطابقة غامضة، نُقلت البيانات المتفق عليها فقط: {report['ambiguous']}")
+    lines.append(f"بلا مطابقة موثوقة، دون نقل بيانات العائلة: {report['no_match']}")
+    lines.append("\nمصادر البيانات المستخدمة:")
+    lines.extend(report["library_sources"])
+    reason_labels = {
+        "no_match": "لا توجد مطابقة موثوقة في المرجع",
+        "manual_review": "المطابقة تحتاج مراجعة",
+        "candidate_disagreement": "المرشحون لا يتفقون على قيمة واحدة",
+        "missing_reference_value": "القيمة غير موجودة أو غير موثوقة في سجل المرجع",
+        "location_not_provided": "لم تُدخل بيانات الموقع",
+        "missing_own_element_id": "رقم العنصر نفسه فاضي في الصف",
+        "unmapped_column": "لا يوجد عمود مرجعي مطابق",
+        "merged_cell": "خلية تابعة لدمج محفوظ دون تغيير",
+        "unverified_instance_pattern": "لا يوجد نمط موثوق أو رقم عنصر لتوليد الوسم",
+        "instance_value_not_transferable": "كود عنصر سابق لا يجوز نسخه إلى عنصر جديد",
+    }
+    lines.append("\nحالة أعمدة البيانات في الناتج:")
+    for column in report["column_summary"]:
+        lines.append(f"{column['sheet']} / {column['column']} / {column['header']}")
+        lines.append(f"  خلايا بها بيانات: {column['populated']}، خلايا فارغة: {column['blank']}")
+        for reason, count in column["reasons"].items():
+            lines.append(f"  {reason_labels[reason]}: {count}")
     if report["constants"]:
         lines.append("")
         lines.append("الأعمدة ثابتة القيمة (اتطبقت على كل الصفوف):")
@@ -261,7 +341,7 @@ def render_report(report):
     medium_rows = [r for r in report["results"] if r["tier"] == "MEDIUM"]
     if medium_rows:
         lines.append("")
-        lines.append("صفوف اتملت بثقة متوسطة — راجعها:")
+        lines.append("صفوف متوسطة لم تُنقل إليها بيانات العائلة — راجعها:")
         for r in medium_rows:
             lines.append(f"  {r['sheet']} صف {r['row']}: {r['family']} "
                          f"(درجة {r['score']})")

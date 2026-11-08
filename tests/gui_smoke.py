@@ -110,6 +110,36 @@ class DesktopSafetyTests(unittest.TestCase):
             QTest.mouseClick(browse, Qt.MouseButton.LeftButton)
         self.assertEqual(Path(self.window.path.text()), self.target)
 
+    def test_selected_reference_is_used_by_the_real_worker(self):
+        selected = self.root / "selected-reference.xlsx"
+        selftest.build_library(selected)
+        with closing(load_workbook(selected)) as wb:
+            wb.active["I3"] = "SELECTED-ACTIVITY"
+            wb.save(selected)
+        original_index = (self.root / "index" / "library_index.json").read_bytes()
+        with patch.object(app_mod.QFileDialog, "getOpenFileName", return_value=(str(selected), "")):
+            QTest.mouseClick(self.window.reference_browse, Qt.MouseButton.LeftButton)
+        self.assertEqual(Path(self.window.reference.text()), selected)
+        self.window.path.setText(str(self.target))
+        QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
+        self.finish_worker(self.window.worker)
+        self.assertEqual(self.window.report["validation_errors"], [])
+        with closing(load_workbook(self.window.output_path)) as wb:
+            self.assertEqual(wb.active["I3"].value, "SELECTED-ACTIVITY")
+        self.assertIn("selected-reference.xlsx", self.window.details.toPlainText())
+        self.assertEqual((self.root / "index" / "library_index.json").read_bytes(), original_index)
+        self.window.reference.clear()
+        QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
+        self.finish_worker(self.window.worker)
+        with closing(load_workbook(self.window.output_path)) as wb:
+            self.assertEqual(wb.active["I3"].value, "ACT-10")
+
+    def test_cancel_reference_picker_keeps_the_existing_choice(self):
+        self.window.reference.setText("chosen.xlsx")
+        with patch.object(app_mod.QFileDialog, "getOpenFileName", return_value=("", "")):
+            QTest.mouseClick(self.window.reference_browse, Qt.MouseButton.LeftButton)
+        self.assertEqual(self.window.reference.text(), "chosen.xlsx")
+
     def test_drop_accepts_only_local_workbooks(self):
         for url, accepted in ((QUrl.fromLocalFile(str(self.target)), True),
                               (QUrl.fromLocalFile(str(self.root / "notes.txt")), False),
@@ -183,7 +213,8 @@ class DesktopSafetyTests(unittest.TestCase):
             worker = self.window.worker
             try:
                 self.assertTrue(entered.wait(2))
-                for control in (self.window.path, self.window.building, self.window.zone,
+                for control in (self.window.path, self.window.reference, self.window.reference_browse,
+                                self.window.building, self.window.zone,
                                 self.window.room, self.window.open_btn, self.window.details_btn,
                                 self.widget("browseButton", QPushButton)):
                     self.assertFalse(control.isEnabled())
@@ -284,8 +315,8 @@ class DesktopSafetyTests(unittest.TestCase):
         self.window.activateWindow()
         self.widget("browseButton", QPushButton).setFocus()
         self.qapp.processEvents()
-        for expected in (self.window.path, self.window.building, self.window.zone,
-                         self.window.room, self.window.fill_btn):
+        for expected in (self.window.path, self.window.reference_browse, self.window.reference,
+                         self.window.building, self.window.zone, self.window.room, self.window.fill_btn):
             QTest.keyClick(self.qapp.focusWidget(), Qt.Key.Key_Tab)
             self.assertIs(self.qapp.focusWidget(), expected)
 

@@ -185,8 +185,9 @@ def main():
     check("tag generated in AMA_BIM_Tag",
           ws.cell(row=r1["row"], column=col("AMA_BIM_Tag")).value == "SPW-HS-T-001",
           str(ws.cell(row=r1["row"], column=col("AMA_BIM_Tag")).value))
-    check("AMA_ElementID left blank",
-          ws.cell(row=r1["row"], column=col("AMA_ElementID")).value in (None, ""))
+    check("AMA_ElementID mirrors the row's Element ID",
+          ws.cell(row=r1["row"], column=col("AMA_ElementID")).value == "T-001",
+          str(ws.cell(row=r1["row"], column=col("AMA_ElementID")).value))
     check("activity id copied from the matched family",
           ws.cell(row=r1["row"], column=col("AMA_Activity_ID")).value == "ACT-10")
     check("asset code N/A for matched",

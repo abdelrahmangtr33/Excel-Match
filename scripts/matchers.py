@@ -19,7 +19,8 @@ COMPONENT_LEXICON = {
     "coupling", "union", "flange", "strainer", "pump", "fan", "coil",
     "filter", "silencer", "trap", "outlet", "inlet", "flex", "connector",
     "sleeve", "anchor", "clamp", "bracket", "pipe", "duct", "fitting",
-    "tray",
+    "tray", "uv", "puddleflange", "flangeadaptor", "flangeadapter",
+    "solenoidvalve", "solenoidalvalve", "returnvalve",
 }
 
 # Materials that make two families DIFFERENT when both are present.
@@ -47,7 +48,6 @@ _SIZE_RE = re.compile(r"\d+(\.\d+)?\s*(mm|cm|m|in|inch|\"|dn)\b")
 _SIZE_PREFIX_RE = re.compile(r"\b(mm|cm|in|inch|dn)\d+(\.\d+)?\b")
 _DOTTED_CODE_RE = re.compile(r"\b[a-z0-9]+\.\d+\b")
 _BARE_NUMBER_RE = re.compile(r"\b\d+(\.\d+)?\b")
-_COPY_SUFFIX_RE = re.compile(r"\s*(\(\d+\)|\s\d+)\s*$")
 _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
@@ -58,7 +58,6 @@ def normalize(text):
     s = unicodedata.normalize("NFKC", str(text))
     s = _CAMEL_RE.sub(" ", s)
     s = s.lower().replace("–", "-").replace("—", "-").replace("_", "-")
-    s = _COPY_SUFFIX_RE.sub("", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
@@ -105,9 +104,13 @@ def material_key(text):
 def _pick_component(tokens):
     # The distinguishing noun usually sits at the END of the name:
     # "CableTrayHorizontalBend" -> bend (not tray).
-    hits = [canonical(tok) for tok in tokens if canonical(tok) in COMPONENT_LEXICON]
-    if hits:
-        return hits[-1]
+    words = [re.sub(r"\d+$", "", canonical(tok)) for tok in tokens]
+    for width in range(min(3, len(words)), 0, -1):
+        phrases = ["".join(words[start:start + width])
+                   for start in range(len(words) - width + 1)]
+        hits = [phrase for phrase in phrases if phrase in COMPONENT_LEXICON]
+        if hits:
+            return hits[-1]
     longest = ""
     for tok in tokens:
         c = canonical(tok)
@@ -131,9 +134,16 @@ def extract_core(family_and_type):
     for c in (typ_core, fam_core):
         if c and c not in cores:
             cores.append(c)
-    primary = typ_core or fam_core
+    if fam_core in COMPONENT_LEXICON and typ_core in COMPONENT_LEXICON \
+            and fam_core != typ_core and fam_core not in ("valve", "flange") \
+            and any(noun in fam_core and noun in typ_core for noun in ("valve", "flange")):
+        cores = [fam_core]
+    cores = [core for core in cores if not (
+        core in ("valve", "flange") and any(
+            other != core and core in other and other in COMPONENT_LEXICON for other in cores))]
+    primary = cores[0] if cores else ""
     return {"core": primary, "cores": cores,
-            "core_source": "type" if typ_core else "family",
+            "core_source": "type" if primary and primary == typ_core else "family",
             "materials": sorted(material_key(family_and_type))}
 
 

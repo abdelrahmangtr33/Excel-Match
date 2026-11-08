@@ -170,15 +170,15 @@ class FillWorker(QThread):
     done = pyqtSignal(dict)
     failed = pyqtSignal(str)
 
-    def __init__(self, target, building, zone, room, parent=None):
+    def __init__(self, target, building, zone, room, reference=None, parent=None):
         super().__init__(parent)
-        self.args = (target, building, zone, room)
+        self.args = (target, building, zone, room, reference)
 
     def run(self):
-        target, building, zone, room = self.args
+        target, building, zone, room, reference = self.args
         try:
             report = fill_engine.run(target, building=building, zone=zone, room=room,
-                                     skill_dir=SKILL_DIR)
+                                     skill_dir=SKILL_DIR, reference_path=reference)
         except (Exception, SystemExit) as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
             return
@@ -269,6 +269,23 @@ class App(QWidget):
         self.path.setAcceptDrops(False)
         self.path.textChanged.connect(self._update_selected_file)
         setup.addWidget(self.path)
+        reference_row = QHBoxLayout()
+        reference_row.setSpacing(6)
+        self.reference_browse = QPushButton("الجدول القديم")
+        self.reference_browse.setObjectName("referenceBrowse")
+        self.reference_browse.setToolTip("اختياري: اختار جدولًا ممتلئًا بدل المكتبة لهذا التشغيل فقط.")
+        self.reference_browse.clicked.connect(self.pick_reference)
+        self.reference = QLineEdit()
+        self.reference.setObjectName("referencePath")
+        self.reference.setAccessibleName("مسار الجدول القديم")
+        self.reference.setPlaceholderText("المكتبة الحالية")
+        self.reference.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.reference.setClearButtonEnabled(True)
+        self.reference.setAcceptDrops(False)
+        self.reference.textChanged.connect(self._update_reference)
+        reference_row.addWidget(self.reference_browse)
+        reference_row.addWidget(self.reference, 1)
+        setup.addLayout(reference_row)
 
         location_title = QHBoxLayout()
         location_label = QLabel("بيانات الموقع")
@@ -436,12 +453,12 @@ class App(QWidget):
         self.library_tag.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         footer.addWidget(self.library_tag, 1)
         root.addLayout(footer)
-        for button in (self.browse, self.fill_btn, self.open_btn, self.details_btn):
+        for button in (self.browse, self.reference_browse, self.fill_btn, self.open_btn, self.details_btn):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-        for first, second in zip((self.browse, self.path, self.building, self.zone, self.room,
-                                  self.fill_btn, self.table, self.open_btn),
-                                 (self.path, self.building, self.zone, self.room, self.fill_btn,
-                                  self.table, self.open_btn, self.details_btn)):
+        controls = (self.browse, self.path, self.reference_browse, self.reference,
+                    self.building, self.zone, self.room, self.fill_btn,
+                    self.table, self.open_btn, self.details_btn)
+        for first, second in zip(controls, controls[1:]):
             self.setTabOrder(first, second)
 
     def _load_library_stats(self):
@@ -484,6 +501,24 @@ class App(QWidget):
         if path:
             self.path.setText(path.replace("/", os.sep))
 
+    def pick_reference(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "اختار الجدول القديم الممتلئ والموثوق", "", "Excel (*.xlsx *.xlsm)")
+        if path:
+            self.reference.setText(path)
+
+    def _update_reference(self):
+        path = self.reference.text().strip()
+        self.reference.setToolTip(literal_tooltip(path) if path else "المكتبة الحالية هي المرجع.")
+        if path:
+            self.library_state.setText("مرجع مختار لهذا التشغيل")
+            self.library_tag.setText("المرجع: " + Path(path).name)
+            self.library_tag.setToolTip(literal_tooltip(path))
+            for value in self.chips.values():
+                value.setText("—")
+        else:
+            self._load_library_stats()
+
     def _drop_highlight(self, enabled):
         self.drop_zone.setProperty("dragging", enabled)
         self.drop_zone.style().unpolish(self.drop_zone)
@@ -517,7 +552,8 @@ class App(QWidget):
 
     def _set_busy(self, busy):
         self.busy = busy
-        for widget in (self.path, self.browse, self.building, self.zone, self.room, self.fill_btn):
+        for widget in (self.path, self.browse, self.reference, self.reference_browse,
+                       self.building, self.zone, self.room, self.fill_btn):
             widget.setEnabled(not busy)
         self.fill_btn.setText("جاري التعبئة…" if busy else "عبّي الملف")
         self.open_btn.setEnabled(not busy and self.output_path is not None)
@@ -547,7 +583,8 @@ class App(QWidget):
         self.setStatus("جاري التعبئة والتحقق…", "busy")
         self.worker = FillWorker(target, self.building.text().strip() or None,
                                  self.zone.text().strip() or None,
-                                 self.room.text().strip() or None, self)
+                                 self.room.text().strip() or None,
+                                 reference=self.reference.text().strip() or None, parent=self)
         self.worker.done.connect(self.on_done)
         self.worker.failed.connect(self.on_failed)
         self.worker.finished.connect(self._worker_finished)

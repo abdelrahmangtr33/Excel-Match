@@ -10,6 +10,7 @@ import json
 import re
 import sys
 from collections import Counter
+from datetime import date, datetime, time
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -41,11 +42,20 @@ TAG_RE = re.compile(r"^([A-Za-z]{2,4}(?:-[A-Za-z0-9]+)+)-(.+)$")
 TAG_PATTERN_MIN_SHARE = 0.9
 
 
+def _plain(value):
+    # Dates must survive JSON round-trips identically in memory and on disk.
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    return value
+
+
 def scan_workbooks(library_dir):
-    files = sorted(p for p in library_dir.glob("*.xlsx") if not p.name.startswith("~$"))
+    files = ([library_dir] if library_dir.is_file() else
+             sorted(p for p in library_dir.glob("*.xlsx") if not p.name.startswith("~$")))
     if not files:
         raise SystemExit("لا توجد ملفات مكتبة في: " + str(library_dir))
     sheets = {}
+    header_names = {}
     raw_rows = []  # (file, sheet, row_no, {header: value})
     for path in files:
         wb = load_workbook(path, data_only=True)
@@ -55,10 +65,13 @@ def scan_workbooks(library_dir):
             header_row = wio.detect_header_row(ws)
             if header_row is None:
                 continue
-            headers = wio.read_headers(ws, header_row)
-            sheets[ws.title] = {"header_row": header_row, "headers": list(headers.values())}
+            headers = {letter: header_names.setdefault(wio.canonical_header(name), name)
+                       for letter, name in wio.read_headers(ws, header_row).items()}
+            sheets[f"{path.name}/{ws.title}"] = {
+                "header_row": header_row, "headers": list(headers.values())}
             for r in wio.data_rows(ws, header_row):
-                row = {h: wio.get_cell(ws, r, letter) for letter, h in headers.items()}
+                row = {h: _plain(wio.get_cell(ws, r, letter))
+                       for letter, h in headers.items()}
                 if any(v not in (None, "") for v in row.values()):
                     raw_rows.append((path.name, ws.title, r, row))
         wb.close()
@@ -101,7 +114,7 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
     total = max(1, len(data_rows))
     constants, project_constants = {}, {}
     for h, vals in distinct.items():
-        if wio.column_role(h) in BUILDING_ROLES:
+        if wio.column_role(h) in BUILDING_ROLES | IDENTIFIER_ROLES | {"ama_element_id", "ama_bim_tag"}:
             continue
         if len(vals) == 1 and nonblank[h] / total >= CONSTANT_MIN_SUPPORT \
                 and len(fam_seen[h]) >= CONSTANT_MIN_FAMILIES:
