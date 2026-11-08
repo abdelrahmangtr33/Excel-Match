@@ -13,3 +13,5 @@ dist/
 ExcelFill.exe
 .coverage
 cov.json
+.venv/
+excel_fill_error.log
