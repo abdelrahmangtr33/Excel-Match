@@ -50,7 +50,6 @@ jobs:
     name: Web parity (known differences)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -64,4 +63,11 @@ jobs:
       - name: Generate synthetic fixtures
         run: python scripts/selftest.py
       - name: Check web behavior against desktop fixtures
+        id: parity
+        continue-on-error: true
         run: node web/test/node_test.mjs
+      - name: Record known web differences
+        if: ${{ steps.parity.outcome == 'failure' }}
+        run: |
+          echo '### Web parity: known differences' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The static web app does not yet implement all desktop matching rules. Desktop engine and Windows interface checks are separate above. See README for the current scope.' >> "$GITHUB_STEP_SUMMARY"
