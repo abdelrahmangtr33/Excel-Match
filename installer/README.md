@@ -18,6 +18,7 @@ python -m pip install -r requirements.txt
 $compiler = @(
   "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe",
   "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
+  "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
   "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $compiler) { throw "Inno Setup 6 or 7 is required." }
@@ -25,4 +26,5 @@ if (-not $compiler) { throw "Inno Setup 6 or 7 is required." }
 ```
 
 The resulting setup file is in `dist/`. The GitHub Actions installer workflow
-builds and publishes the same file after its checks pass.
+builds and publishes the same file after its checks pass. When a release tag
+already exists, the workflow leaves that published version unchanged.
