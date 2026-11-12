@@ -1,6 +1,6 @@
 # Windows installer
 
-Starting with **1.8.1**, download the standalone installer and optional library archive from [GitHub Releases](https://github.com/abdelrahmangtr33/excel-match-v1/releases/latest). Follow the [installation and library instructions](../README.md#تنزيل-التطبيق-وتثبيته).
+Download the **1.9.0** Windows installer from [GitHub Releases](https://github.com/abdelrahmangtr33/excel-match-v1/releases/tag/v1.9.0). The [installation and library instructions](../README.md#تنزيل-التطبيق-وتثبيته) link to the existing optional library archive and explain where to put your reference workbooks.
 
 Build the standalone installer from the repository root on Windows with Python, PyInstaller and Inno Setup:
 
@@ -9,7 +9,7 @@ python -m pip install -r requirements.txt PyInstaller
 ./installer/exe/build.ps1 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 ```
 
-The result is `dist/ExcelFill-Setup-v1.8.1.exe`. The new installer uses the independent **Excel Fill** installation, with its own app ID and Start menu entry.
+The current build produces `dist/ExcelFill-Setup-v1.9.0.exe`. The installer uses the independent **Excel Fill** installation, with its own app ID and Start menu entry.
 
 ## Legacy installer (1.8.0)
 

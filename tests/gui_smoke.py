@@ -39,16 +39,16 @@ class DesktopSafetyTests(unittest.TestCase):
         cls.directory = tempfile.TemporaryDirectory(prefix="excel-desktop-tests-")
         cls.addClassCleanup(cls.directory.cleanup)
         cls.root = Path(cls.directory.name)
-        (cls.root / "library").mkdir()
+        (cls.root / "fixtures").mkdir()
         (cls.root / "index").mkdir()
         cls.target = cls.root / "target.xlsx"
-        selftest.build_library(cls.root / "library" / "library.xlsx")
+        selftest.build_library(cls.root / "fixtures" / "library.xlsx")
         selftest.build_target(cls.target)
         with closing(load_workbook(cls.target)) as workbook:
             workbook.active.cell(2, 14, "AMA_BuildingCode")
             workbook.active.cell(2, 15, "AMA_OperationRoomNumber")
             workbook.save(cls.target)
-        onboard_library.build_index(cls.root / "library", cls.root / "index" / "library_index.json")
+        onboard_library.build_index(cls.root / "fixtures", cls.root / "index" / "library_index.json")
         cls.report = fill_engine.run(cls.target, skill_dir=cls.root)
         cls.previews = ROOT / "build" / "ui-previews"
         cls.previews.mkdir(parents=True, exist_ok=True)
@@ -90,6 +90,29 @@ class DesktopSafetyTests(unittest.TestCase):
         self.assertEqual(self.widget("count_HIGH").text(), "—")
         self.assertEqual(self.window.chips["عائلات"].text(), "12")
         self.window.grab().save(str(self.previews / "idle.png"))
+
+    def test_reference_folder_button_and_fill_use_current_sources(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as temp, patch.object(app_mod, "SKILL_DIR", Path(temp)):
+            folder = Path(temp) / "library"
+            with patch.object(app_mod.os, "startfile") as startfile:
+                QTest.mouseClick(self.window.library_browse, Qt.MouseButton.LeftButton)
+                startfile.assert_called_once_with(str(folder))
+            selftest.build_library(folder / "N3.xlsx")
+            with closing(load_workbook(folder / "N3.xlsx")) as wb:
+                wb.active.delete_rows(3, len(selftest.LIB_ROWS))
+                wb.active.append(selftest.lib_row("Totally Alien Widget: Quantum", "L2001",
+                                                  "Other", "Glass", "SPW-XX", "ACT-NEW"))
+                wb.save(folder / "Extra.xlsx")
+            target = Path(temp) / "W3.xlsx"
+            selftest.build_target(target)
+            self.window.path.setText(str(target))
+            QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
+            self.finish_worker(self.window.worker)
+            self.assertEqual(self.window.report["library_sources"], ["Extra.xlsx", "N3.xlsx"])
+            self.assertEqual(self.window.report["validation_errors"], [])
+            with closing(load_workbook(self.window.report["output"])) as wb:
+                self.assertEqual(wb.active["L3"].value, "Steel")
+                self.assertEqual(wb.active["L7"].value, "Glass")
 
     def test_file_selection_updates_name_without_rendering_markup(self):
         name = "<b>schedule.xlsx"

@@ -27,10 +27,10 @@ class FriendlyErrorTests(unittest.TestCase):
                 self.assertIn("مش ملف إكسل سليم", headline)
                 self.assertIn("تاني", hint)
 
-    def test_missing_library_points_to_setup_not_to_the_schedule(self):
+    def test_empty_library_folder_explains_how_to_add_a_reference(self):
         headline, hint = friendly_error("SystemExit: لا توجد ملفات مكتبة في: C:\\lib")
-        self.assertIn("المكتبة", headline)
-        self.assertIn("فهرس", hint)
+        self.assertIn("فولدر المراجع", headline)
+        self.assertIn("حط ملف إكسيل", hint)
 
     def test_unknown_failure_stays_honest_and_suggests_retry(self):
         headline, hint = friendly_error("ValueError: something unexpected")

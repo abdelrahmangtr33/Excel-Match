@@ -28,7 +28,7 @@ python tests/gui_smoke.py
 
 ## بناء ملف التثبيت
 
-اتبع [تعليمات المُثبّت](../installer/README.md). يجمع PyInstaller التطبيق في ملف `ExcelFill.exe` ويغلفه Inno Setup في `dist/ExcelFill-Setup-v1.8.1.exe`. جرّب الملف الناتج من مجلد تثبيت مستقل قبل رفعه كإصدار.
+اتبع [تعليمات المُثبّت](../installer/README.md). يجمع PyInstaller التطبيق في ملف `ExcelFill.exe` ويغلفه Inno Setup في `dist/ExcelFill-Setup-v1.9.0.exe`. جرّب الملف الناتج من مجلد تثبيت مستقل قبل رفعه كإصدار.
 
 عند تجهيز إصدار لاحق، حدّث رقم الإصدار في `installer/exe/ExcelFill.iss` وروابط التنزيل في `README.md`. يُرفع المثبّت إلى GitHub Releases. ملفات `build/` و`dist/` محلية.
 

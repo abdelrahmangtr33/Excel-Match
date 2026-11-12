@@ -49,16 +49,23 @@ def _plain(value):
     return value
 
 
+def reference_files(library_dir):
+    return sorted(p for p in library_dir.glob("*.xlsx")
+                  if p.is_file() and not p.name.startswith("~$"))
+
+
 def scan_workbooks(library_dir):
-    files = ([library_dir] if library_dir.is_file() else
-             sorted(p for p in library_dir.glob("*.xlsx") if not p.name.startswith("~$")))
+    files = [library_dir] if library_dir.is_file() else reference_files(library_dir)
     if not files:
         raise SystemExit("لا توجد ملفات مكتبة في: " + str(library_dir))
     sheets = {}
     header_names = {}
     raw_rows = []  # (file, sheet, row_no, {header: value})
     for path in files:
-        wb = load_workbook(path, data_only=True)
+        try:
+            wb = load_workbook(path, data_only=True)
+        except Exception as exc:
+            raise ValueError(f"تعذّر قراءة ملف مرجعي {path.name}: {exc}") from exc
         for ws in wb.worksheets:
             if ws.sheet_state != "visible":
                 continue
@@ -94,6 +101,9 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
         return None
 
     data_rows = [r for r in raw_rows if fam_value(r[3])]
+    if not data_rows:
+        raise ValueError("لا توجد صفوف مرجعية قابلة للمطابقة في: " + str(library_dir))
+    used_files = {fname for fname, _, _, _ in data_rows}
 
     # Constants need ONE distinct non-blank value, ignoring case, with enough
     # support to be trusted. Neutral values auto-apply on any project;
@@ -232,6 +242,7 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
     index = {
         "version": 1,
         "generated_from": file_names,
+        "skipped_files": [name for name in file_names if name not in used_files],
         "sheets": sheets,
         "columns": columns,
         "constants": constants,
@@ -241,8 +252,9 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
         "duplicate_cores": duplicate_cores,
         "conflicts": conflicts,
     }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
     return index, conflicts
 
 

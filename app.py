@@ -21,6 +21,7 @@ else:
     SKILL_DIR = Path(__file__).resolve().parent
     sys.path.insert(0, str(SKILL_DIR / "scripts"))
 import fill_engine
+from onboard_library import reference_files
 from ui.messages import friendly_error
 from ui.styles import build_stylesheet
 from ui.theme import SPACE, TIER_STYLE
@@ -93,6 +94,11 @@ class App(QWidget):
         self.library_state = QLabel("المكتبة")
         self.library_state.setObjectName("libraryState")
         header.addWidget(self.library_state, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.library_browse = QPushButton("فتح فولدر المراجع")
+        self.library_browse.setObjectName("libraryBrowse")
+        self.library_browse.setToolTip("حط جداول الإكسيل الممتلئة هنا. التطبيق هيقرأها وقت كل تعبئة.")
+        self.library_browse.clicked.connect(self.open_library_folder)
+        header.addWidget(self.library_browse, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(header)
 
         body = QHBoxLayout()
@@ -339,7 +345,8 @@ class App(QWidget):
         self.library_tag.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         footer.addWidget(self.library_tag, 1)
         root.addLayout(footer)
-        for button in (self.browse, self.reference_browse, self.fill_btn, self.open_btn, self.details_btn):
+        for button in (self.browse, self.reference_browse, self.library_browse,
+                       self.fill_btn, self.open_btn, self.details_btn):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
         controls = (self.browse, self.path, self.reference_browse, self.reference,
                     self.building, self.zone, self.room, self.fill_btn,
@@ -348,11 +355,18 @@ class App(QWidget):
             self.setTabOrder(first, second)
 
     def _load_library_stats(self):
+        folder = SKILL_DIR / "library"
+        if folder.is_dir():
+            names = [path.name for path in reference_files(folder)]
+            self._show_folder_sources(names)
+            for value in self.chips.values():
+                value.setText("—")
+            return
         index_path = SKILL_DIR / "index" / "library_index.json"
         if not index_path.exists():
             self.library_state.setText("المكتبة غير جاهزة")
             self.library_state.setProperty("state", "bad")
-            self.setStatus("المكتبة مش متجهزة. لازم ملف فهرس المكتبة يبقى موجود جنب التطبيق داخل مجلد الفهرس.", False)
+            self.setStatus("افتح فولدر المراجع وحط فيه جداول الإكسيل الممتلئة.", False)
             return
         try:
             index = fill_engine.load_index(index_path)
@@ -369,6 +383,24 @@ class App(QWidget):
         sources = ", ".join(index["generated_from"])
         self.library_tag.setText("المكتبة: " + sources)
         self.library_tag.setToolTip(literal_tooltip(sources))
+
+    def _show_folder_sources(self, names):
+        self.library_state.setText(f"المراجع: {len(names)}" if names else "فولدر المراجع فاضي")
+        self.library_state.setProperty("state", "" if names else "bad")
+        self.library_state.style().unpolish(self.library_state)
+        self.library_state.style().polish(self.library_state)
+        sources = ", ".join(names)
+        self.library_tag.setText("المكتبة: " + (sources or "—"))
+        self.library_tag.setToolTip(literal_tooltip(sources))
+
+    def open_library_folder(self):
+        folder = SKILL_DIR / "library"
+        try:
+            folder.mkdir(exist_ok=True)
+            os.startfile(str(folder))
+        except OSError as exc:
+            self.setStatus("تعذّر فتح فولدر المراجع.", False)
+            self.status.setToolTip(literal_tooltip(str(exc)))
 
     def _update_selected_file(self):
         name = Path(self.path.text().strip()).name if self.path.text().strip() else ""
@@ -448,7 +480,7 @@ class App(QWidget):
 
     def _set_busy(self, busy):
         self.busy = busy
-        for widget in (self.path, self.browse, self.reference, self.reference_browse,
+        for widget in (self.path, self.browse, self.reference, self.reference_browse, self.library_browse,
                        self.building, self.zone, self.room, self.fill_btn):
             widget.setEnabled(not busy)
         self.fill_btn.setText("جاري التعبئة…" if busy else "عبّي الملف")
@@ -464,6 +496,8 @@ class App(QWidget):
             self.setStatus("اختار الملف الأول — بالسحب أو بزر الاختيار.", False)
             self.browse.setFocus()
             return
+        if not self.reference.text().strip() and (SKILL_DIR / "library").is_dir():
+            self._load_library_stats()
         self.output_path = None
         self.report = None
         self.table.setRowCount(0)
@@ -512,6 +546,13 @@ class App(QWidget):
     def on_done(self, report):
         self.report = report
         self.output_path = report["output"]
+        if not report.get("reference_path") and (SKILL_DIR / "library").is_dir():
+            skipped = set(report.get("library_skipped_files", []))
+            self._show_folder_sources([name for name in report["library_sources"] if name not in skipped])
+            stats = report["library_stats"]
+            for caption, key in (("عائلات", "families"), ("ثوابت", "constants"),
+                                 ("أنماط تاج", "tag_patterns")):
+                self.chips[caption].setText(str(stats[key]))
         self._fill_table(report)
         self.details.setPlainText(fill_engine.render_report(report))
         self.details_btn.setText("التقرير الكامل")

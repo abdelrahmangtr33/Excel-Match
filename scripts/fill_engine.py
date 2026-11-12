@@ -3,15 +3,14 @@
 CLI:  python scripts/fill_engine.py <target.xlsx> [--building X] [--zone Y] [--room Z]
 Also importable: run(...) -> report dict (used by app.py and selftest.py).
 
-Reads the precomputed index, or a temporary index built from a user-selected
-reference workbook; the stored library workbooks are never read directly.
+Builds an index for each run from the library folder or a selected workbook.
+Installations without a library folder can still use the precomputed index.
 """
 
 import argparse
 import json
 import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from openpyxl import load_workbook
 
@@ -244,12 +243,16 @@ def fill_sheet(ws, index, building, zone, room, report):
 def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
         index_path=None, reference_path=None):
     target_path = Path(target_path)
+    library_dir = Path(skill_dir) / "library"
     if reference_path:
         reference_path = Path(reference_path)
         if not reference_path.is_file():
             raise FileNotFoundError("ملف المرجع المحدد غير موجود: " + str(reference_path))
-        with TemporaryDirectory(prefix="excel-reference-") as directory:
-            index, _ = onboard_library.build_index(reference_path, Path(directory) / "index.json")
+        index, _ = onboard_library.build_index(reference_path, out_path=None)
+    elif index_path is None and library_dir.is_dir():
+        if target_path.resolve() in {path.resolve() for path in onboard_library.reference_files(library_dir)}:
+            raise ValueError("انقل جدول التعبئة خارج فولدر المراجع قبل التشغيل.")
+        index, _ = onboard_library.build_index(library_dir, out_path=None)
     else:
         index = load_index(Path(index_path) if index_path
                            else Path(skill_dir) / "index" / "library_index.json")
@@ -257,6 +260,13 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
     report = {"target": str(target_path), "rows": 0, "high": 0, "medium": 0,
               "ambiguous": 0, "no_match": 0, "constants": index["constants"],
               "library_sources": index["generated_from"],
+              "library_skipped_files": index.get("skipped_files", []),
+              "library_stats": {
+                  "families": len(index["families"]),
+                  "constants": len(index["constants"]),
+                  "tag_patterns": len({r["tag_head"] for r in index["families"].values()
+                                       if r.get("tag_head")}),
+              },
               "library_conflicts": index.get("conflicts", []),
               "reference_path": str(reference_path) if reference_path else None,
               "column_summary": [], "project_constants_applied": {},
@@ -310,6 +320,8 @@ def render_report(report):
     lines.append(f"بلا مطابقة موثوقة، دون نقل بيانات العائلة: {report['no_match']}")
     lines.append("\nمصادر البيانات المستخدمة:")
     lines.extend(report["library_sources"])
+    for name in report.get("library_skipped_files", []):
+        lines.append(f"  تم تجاوز {name} — لا توجد صفوف مرجعية قابلة للمطابقة")
     for conflict in report.get("library_conflicts", []):
         lines.append(f"  تعارض في المكتبة: {conflict['family']} / {conflict['column']}")
         for entry in conflict["values"]:

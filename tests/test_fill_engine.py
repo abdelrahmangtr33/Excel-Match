@@ -269,6 +269,40 @@ class FillEngineSafetyTests(unittest.TestCase):
         with closing(load_workbook(report["output"])) as wb:
             self.assertEqual(wb.active[self.address("AMA_Activity_ID")].value, "ACT-UV")
 
+    def test_folder_references_are_read_again_after_add_edit_and_remove(self):
+        expected_input = self.target.read_bytes()
+        saved_index = self.root / "index" / "library_index.json"
+        saved_index.parent.mkdir()
+        saved_index.write_bytes(self.index_path.read_bytes())
+        original_index = saved_index.read_bytes()
+        added = self.library / "supplement.xlsx"
+
+        def check_fill(expected_material, expected_sources):
+            report = fill_engine.run(self.target, skill_dir=self.root)
+            self.assertEqual(report["library_sources"], expected_sources)
+            self.assertEqual(report["validation_errors"], [])
+            with closing(load_workbook(report["output"])) as wb:
+                self.assertEqual(wb.active["L3"].value, "Steel")
+                self.assertEqual(wb.active["L7"].value, expected_material)
+
+        check_fill(None, ["library.xlsx"])
+        with closing(Workbook()) as wb:
+            wb.active.append(selftest.LIB_HEADERS)
+            wb.active.append(selftest.lib_row("Totally Alien Widget: Quantum", "L2001",
+                                              "Other", "Ceramic", "SPW-XX", "ACT-NEW"))
+            wb.save(added)
+        (self.library / "~$supplement.xlsx").write_text("Excel lock file", encoding="utf-8")
+        check_fill("Ceramic", ["library.xlsx", "supplement.xlsx"])
+        self.set_cells(added, {"D2": "Glass"})
+        check_fill("Glass", ["library.xlsx", "supplement.xlsx"])
+        added.unlink()
+        check_fill(None, ["library.xlsx"])
+        self.library_path.unlink()
+        with self.assertRaisesRegex(SystemExit, "لا توجد ملفات مكتبة"):
+            fill_engine.run(self.target, skill_dir=self.root)
+        self.assertEqual(saved_index.read_bytes(), original_index)
+        self.assertEqual(self.target.read_bytes(), expected_input)
+
     def test_selected_reference_file_overrides_stored_index_without_modifying_it(self):
         selected = self.root / "selected.xlsx"
         selftest.build_library(selected)
