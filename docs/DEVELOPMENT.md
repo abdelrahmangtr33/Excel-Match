@@ -28,8 +28,8 @@ python tests/gui_smoke.py
 
 ## بناء ملف التثبيت
 
-اتبع [تعليمات المُثبّت](../installer/README.md). يعتمد البناء على نسخة Python محمولة من python.org، ثم يجمع Inno Setup الملفات في `dist/ExcelMatch-Setup-v1.8.0.exe`. يجب تجربة الملف الناتج من مجلد تثبيت مستقل قبل رفعه كإصدار.
+اتبع [تعليمات المُثبّت](../installer/README.md). يجمع PyInstaller التطبيق في ملف `ExcelFill.exe` ويغلفه Inno Setup في `dist/ExcelFill-Setup-v1.8.1.exe`. جرّب الملف الناتج من مجلد تثبيت مستقل قبل رفعه كإصدار.
 
-تحديث إصدار لاحق يتطلب تحديث رقم الإصدار واسم الملف في `installer/ExcelMatch.iss` و`.github/workflows/installer.yml` وروابط التنزيل في `README.md`. لا ترفع ملفات `build/` أو `dist/` إلى شجرة المصدر؛ يُرفع ملف التثبيت إلى GitHub Releases.
+عند تجهيز إصدار لاحق، حدّث رقم الإصدار في `installer/exe/ExcelFill.iss` وروابط التنزيل في `README.md`. يُرفع المثبّت إلى GitHub Releases. ملفات `build/` و`dist/` محلية.
 
 ملف `scripts/sync_to_qoder.py` مرتبط بمسار محطة عمل قديم، وليس جزءًا من البناء أو التثبيت.

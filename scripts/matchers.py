@@ -208,9 +208,19 @@ def decide(scored):
         return "NO_MATCH", None
     if scored[0][1] >= 99.999:
         return "HIGH", scored[0][0]
-    if len(scored) > 1 and scored[0][1] - scored[1][1] <= AMBIGUOUS_GAP \
-            and scored[1][1] >= MEDIUM_THRESHOLD:
+    if len(scored) > 1 and scored[1][1] >= ambiguity_threshold(scored[0][1]):
         return "AMBIGUOUS", None
     if scored[0][1] >= HIGH_THRESHOLD:
         return "HIGH", scored[0][0]
     return "MEDIUM", scored[0][0]
+
+
+def ambiguity_threshold(best_score):
+    return max(MEDIUM_THRESHOLD, best_score - AMBIGUOUS_GAP)
+
+
+def ambiguous_candidates(scored):
+    if not scored:
+        return []
+    cutoff = ambiguity_threshold(scored[0][1])
+    return [(rid, score) for rid, score in scored if score >= cutoff]

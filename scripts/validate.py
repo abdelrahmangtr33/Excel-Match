@@ -25,10 +25,7 @@ def candidate_records(index, res):
         return [rec] if rec else []
     if res["tier"] == "AMBIGUOUS":
         scored = matchers.classify(res["family"], index["families"])
-        if not scored:
-            return []
-        best = scored[0][1]
-        return [index["families"][rid] for rid, s in scored if s >= best - 0.001]
+        return [index["families"][rid] for rid, _ in matchers.ambiguous_candidates(scored)]
     return []
 
 
@@ -116,8 +113,8 @@ def validate(original_path, output_path, index, fill_results):
             # 3) every copied value is proven by the record(s) it came from
             if res["tier"] == "MEDIUM" and res["filled"]:
                 errors.append(f"{nws.title} row {row}: MEDIUM row was filled instead of reviewed")
+            recs = candidate_records(index, res)
             if res["tier"] in ("HIGH", "AMBIGUOUS") and res["filled"]:
-                recs = candidate_records(index, res)
                 for h, written in res["filled"].items():
                     lib_header = source_headers.get(h)
                     if lib_header in index["constants"] \
@@ -130,7 +127,6 @@ def validate(original_path, output_path, index, fill_results):
                                        for r in recs):
                         errors.append(f"{nws.title} row {row}: {h} not proven by the library")
 
-            recs = candidate_records(index, res)
             for letter, lib_header in mapping.items():
                 role = wio.column_role(nheaders[letter])
                 if role in ("guid", "element_id", "category", "family_and_type",
@@ -142,10 +138,11 @@ def validate(original_path, output_path, index, fill_results):
                 if (row, cell.column) in skip_cells or ows[f"{letter}{row}"].data_type == "f":
                     continue
                 values = [rec["values"].get(lib_header) for rec in recs]
-                if not values or any(value in (None, "") for value in values):
-                    continue
-                expected = values[0]
-                if any(value != expected for value in values):
+                expected = values[0] if values else None
+                if expected in (None, "") or any(value != expected for value in values):
+                    before = wio.get_cell(ows, row, letter)
+                    if cell.value != before and not (cell.value in (None, "") and before in (None, "")):
+                        errors.append(f"{nws.title} row {row}: {nheaders[letter]} changed without library agreement")
                     continue
                 if role == "ama_asset_code":
                     if str(expected).strip().upper() != "N/A":

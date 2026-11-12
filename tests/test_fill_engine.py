@@ -698,20 +698,48 @@ class FillEngineSafetyTests(unittest.TestCase):
                 errors = validate.validate(original, output, self.index, report["results"])
                 self.assertTrue(any(message in e for e in errors), errors)
 
-    def test_onboarding_reports_conflicting_duplicate_values(self):
+    def test_conflicting_library_values_are_withheld_regardless_of_file_order(self):
+        for second_name in ("a-reference.xlsx", "z-reference.xlsx"):
+            with self.subTest(second_name=second_name):
+                second_path = self.library / second_name
+                with closing(load_workbook(self.library_path)) as wb:
+                    wb.active["D3"] = "Brass"
+                    wb.save(second_path)
+                index, conflicts = onboard_library.build_index(self.library, self.index_path)
+                self.assertEqual(len(conflicts), 1)
+                self.assertEqual(conflicts[0]["column"], "Material")
+                self.assertEqual({(v["file"], v["value"]) for v in conflicts[0]["values"]},
+                                 {(second_name, "Brass"), ("library.xlsx", "Steel")})
+                report = self.run_fill()
+                row = report["results"][0]
+                self.assertEqual(row["tier"], "HIGH")
+                self.assertEqual(row["blank_fields"]["Material"], "library_conflict")
+                self.assertNotIn("Material", row["filled"])
+                self.assertEqual(report["library_conflicts"], index["conflicts"])
+                second_path.unlink()
+
+    def test_ambiguous_matches_require_agreement_from_close_runner_up(self):
         with closing(load_workbook(self.library_path)) as wb:
-            row = list(selftest.LIB_ROWS[0])
-            row[3] = "Brass"
-            wb.active.append(row)
+            rows = []
+            for vendor, size, material in (("A", 200, "Steel"), ("B", 300, "Brass")):
+                rows.append(selftest.lib_row(f"Vendor {vendor} Duct Silencer: DN{size}",
+                                              str(size), "Duct Accessories", material,
+                                              f"SP-{vendor}", "COMMON-ACTIVITY"))
+            wb.active.delete_rows(3, wb.active.max_row - 2)
+            for row in rows:
+                wb.active.append(row)
             wb.save(self.library_path)
-        index, conflicts = onboard_library.build_index(self.library, self.index_path)
-        self.assertEqual(len(conflicts), 1)
-        self.assertEqual(conflicts[0]["column"], "Material")
-        self.assertEqual(conflicts[0]["kept"], "Steel")
-        self.assertEqual(conflicts[0]["dropped"], "Brass")
-        record = next(r for r in index["families"].values()
-                      if r["family_and_type_raw"] == "AMA-SP-PS-Hange-Unistrut-Support: Hanger")
-        self.assertEqual(record["values"]["Material"], "Steel")
+        self.rebuild_index()
+        self.set_cells(self.target, {self.address("Family and Type"): "Vendor A Duct Silencer: DN100"})
+        report = self.run_fill()
+        row = report["results"][0]
+        self.assertEqual(row["tier"], "AMBIGUOUS")
+        self.assertEqual([candidate["score"] for candidate in row["candidates"]], [98.0, 97.0])
+        self.assertEqual(row["filled"]["AMA_Activity_ID"], "COMMON-ACTIVITY")
+        self.assertNotIn("Material", row["filled"])
+        self.assertNotIn("AMA_BIM_Tag", row["generated"])
+        errors = self.validate_corruption(report, {self.address("Material"): "Steel"}, report["results"])
+        self.assertTrue(any("Material changed without library agreement" in e for e in errors), errors)
 
     def test_onboarding_accepts_case_only_duplicates_without_conflicts(self):
         with closing(load_workbook(self.library_path)) as wb:

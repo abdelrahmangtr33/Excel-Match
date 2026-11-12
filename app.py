@@ -6,13 +6,12 @@ import traceback
 from html import escape
 from pathlib import Path
 
-from PyQt6.QtCore import QRectF, Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPen
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QIcon
 from PyQt6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
-    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget,
-    QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
+    QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
 # Frozen builds read the user's library beside the executable, not in the unpack directory.
@@ -22,148 +21,16 @@ else:
     SKILL_DIR = Path(__file__).resolve().parent
     sys.path.insert(0, str(SKILL_DIR / "scripts"))
 import fill_engine
+from ui.messages import friendly_error
+from ui.styles import build_stylesheet
+from ui.theme import SPACE, TIER_STYLE
+from ui.widgets import SchedulePreview, TierDelegate
 
 ICON_PATH = SKILL_DIR / "app_icon.ico"
-COLORS = {
-    "canvas": "#F3F6F7", "paper": "#FFFFFF", "ink": "#20373D",
-    "muted": "#647980", "line": "#DAE5E4", "green": "#147D64",
-    "green_dark": "#10644F", "mint": "#EAF5F0", "slate": "#F5F8F9",
-}
-TIER_STYLE = {
-    "HIGH": ("مؤكدة", "#14735B", "#E7F4ED"),
-    "MEDIUM": ("متوسطة", "#8A590A", "#FCF1DB"),
-    "AMBIGUOUS": ("غامضة", "#A33E39", "#FBECE9"),
-    "NO_MATCH": ("غير موجودة", "#566B77", "#EDF1F5"),
-}
-
-STYLE = """
-QWidget { color: %(ink)s; font-family: "Segoe UI", Tahoma; font-size: 14px; }
-QWidget#appRoot { background: %(canvas)s; }
-QLabel { background: transparent; border: none; }
-QLabel#title { font-size: 25px; font-weight: 700; }
-QLabel#subtitle, QLabel#muted { color: %(muted)s; font-size: 12px; }
-QLabel#sectionTitle { font-size: 17px; font-weight: 700; }
-QLabel#brandMark { background: %(green)s; color: white; border-radius: 13px;
-                    font-family: "Segoe UI Symbol"; font-size: 29px; }
-QLabel#libraryState { color: %(green_dark)s; background: %(mint)s;
-                     border-radius: 12px; padding: 5px 12px; font-size: 12px; }
-QLabel#libraryState[state="bad"] { background: #FBECE9; color: #A33E39; }
-QLabel#optional { color: %(muted)s; background: %(slate)s;
-                 border-radius: 8px; padding: 2px 8px; font-size: 11px; }
-QFrame#setupPanel, QFrame#resultsPanel { background: %(paper)s;
-    border: 1px solid %(line)s; border-radius: 16px; }
-QFrame#dropZone { background: #F7FBF9; border: 1px dashed #9CC9B7; border-radius: 11px; }
-QFrame#dropZone[dragging="true"] { background: #DDF1E7; border: 2px solid %(green)s; }
-QLabel#selectedFile { font-size: 13px; font-weight: 600; }
-QLabel#fileHint { color: %(muted)s; font-size: 11px; }
-QLineEdit { background: %(paper)s; border: 1px solid %(line)s; border-radius: 8px;
-            padding: 7px 10px; min-height: 20px; selection-background-color: %(green)s; }
-QLineEdit:hover { border-color: #A8C4BD; }
-QLineEdit:focus { border: 1px solid %(green)s; background: #FAFDFB; }
-QLineEdit:disabled { background: %(slate)s; color: %(muted)s; }
-QLineEdit#path { font-size: 11px; color: %(muted)s; }
-QPushButton { background: %(paper)s; border: 1px solid %(line)s; border-radius: 8px;
-              padding: 8px 14px; min-height: 20px; font-weight: 600; }
-QPushButton:hover { background: %(mint)s; border-color: #A8C4BD; }
-QPushButton:pressed { background: #DDEEE6; }
-QPushButton:focus { border: 2px solid %(green)s; padding: 7px 13px; }
-QPushButton:disabled { color: #8D9D9F; background: %(slate)s; border-color: #E7EDEC; }
-QPushButton#fillButton { background: %(green)s; color: white; border-color: %(green)s;
-                        font-size: 15px; min-height: 26px; }
-QPushButton#fillButton:hover { background: %(green_dark)s; }
-QPushButton#fillButton:pressed { background: #0B5442; }
-QPushButton#fillButton:focus { border: 2px solid #69C5A1; }
-QPushButton#fillButton:disabled { background: #BDCEC7; color: #F8FBF9; border-color: #BDCEC7; }
-QPushButton#browseButton { color: %(green_dark)s; background: white; border-color: #C3DDD1; }
-QPushButton#browseButton:hover { background: %(mint)s; }
-QLabel#trustNote { color: %(muted)s; font-size: 11px; }
-QFrame#summary { background: %(slate)s; border-radius: 11px; border: none; }
-QLabel[metric="true"] { font-family: "Segoe UI", Tahoma; font-size: 26px; font-weight: 600; }
-QLabel[metric="true"][tier="HIGH"] { color: #14735B; }
-QLabel[metric="true"][tier="MEDIUM"] { color: #8A590A; }
-QLabel[metric="true"][tier="AMBIGUOUS"] { color: #A33E39; }
-QLabel[metric="true"][tier="NO_MATCH"] { color: #566B77; }
-QLabel#metricCaption { font-size: 12px; color: %(muted)s; }
-QLabel#resultCount { color: %(muted)s; font-size: 12px; }
-QLabel#emptyState { font-size: 20px; font-weight: 600; }
-QLabel#emptyHint { color: %(muted)s; font-size: 13px; }
-QLabel#status { border-radius: 9px; background: %(slate)s; color: %(muted)s;
-                padding: 9px 12px; font-size: 12px; }
-QLabel#status[state="ok"] { background: %(mint)s; color: %(green_dark)s; }
-QLabel#status[state="bad"] { background: #FBECE9; color: #A33E39; }
-QLabel#status[state="busy"] { background: #EDF4F8; color: #365D72; }
-QProgressBar { border: none; background: #DDEAE4; border-radius: 3px; max-height: 6px; }
-QProgressBar::chunk { background: %(green)s; border-radius: 3px; }
-QTableWidget { background: %(paper)s; alternate-background-color: #F8FAFB; border: none;
-               selection-background-color: #E1F0EA; selection-color: %(ink)s; }
-QTableWidget::item { border: none; padding: 0px 8px; }
-QTableWidget::item:selected { background: #E1F0EA; color: %(ink)s; }
-QHeaderView::section { background: #F1F5F6; color: %(muted)s; border: none;
-                       border-bottom: 1px solid %(line)s; padding: 10px 8px;
-                       font-size: 12px; font-weight: 600; }
-QTextEdit { background: #FAFCFB; border: 1px solid %(line)s; border-radius: 9px;
-            padding: 12px; font-family: "Segoe UI", Tahoma; font-size: 13px; }
-QScrollBar:vertical { background: #F5F8F9; width: 10px; margin: 0; }
-QScrollBar::handle:vertical { background: #C5D4D1; border-radius: 5px; min-height: 28px; }
-QScrollBar::handle:vertical:hover { background: #9DB7AE; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-QScrollBar:horizontal { background: #F5F8F9; height: 10px; margin: 0; }
-QScrollBar::handle:horizontal { background: #C5D4D1; border-radius: 5px; min-width: 28px; }
-QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
-QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
-QLabel#footer, QLabel#chipKey { color: %(muted)s; font-size: 11px; }
-QLabel#chipValue { font-size: 12px; font-weight: 700; }
-QToolTip { background: %(ink)s; color: white; border: none; padding: 6px; }
-""" % COLORS
-
+STYLE = build_stylesheet()
 
 def literal_tooltip(text):
     return "<qt>" + escape(str(text)).replace("\n", "<br>") + "</qt>"
-
-
-class SchedulePreview(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(210, 116)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(COLORS["line"]), 1))
-        painter.setBrush(QColor(COLORS["paper"]))
-        painter.drawRoundedRect(QRectF(7, 6, 196, 103), 12, 12)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(COLORS["mint"]))
-        painter.drawRoundedRect(QRectF(16, 15, 178, 20), 5, 5)
-        for row in range(3):
-            y = 45 + row * 19
-            painter.setBrush(QColor("#E7EEEE"))
-            painter.drawRoundedRect(QRectF(83, y, 100 - row * 16, 6), 3, 3)
-            painter.setBrush(QColor("#B6DCCB"))
-            painter.drawRoundedRect(QRectF(24, y, 34, 6), 3, 3)
-        painter.end()
-
-
-class TierDelegate(QStyledItemDelegate):
-    def paint(self, painter, option, index):
-        style = QStyleOptionViewItem(option)
-        self.initStyleOption(style, index)
-        style.text = ""
-        option.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, style, painter, option.widget)
-        caption, ink, paper = TIER_STYLE[index.data(Qt.ItemDataRole.UserRole)]
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        font = QFont("Segoe UI", 10)
-        painter.setFont(font)
-        width = min(option.rect.width() - 8, painter.fontMetrics().horizontalAdvance(caption) + 22)
-        rect = QRectF(option.rect.center().x() - width / 2, option.rect.center().y() - 12, width, 24)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(paper))
-        painter.drawRoundedRect(rect, 11, 11)
-        painter.setPen(QColor(ink))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, caption)
-        painter.restore()
 
 
 class FillWorker(QThread):
@@ -204,10 +71,10 @@ class App(QWidget):
 
     def _build_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 18, 24, 12)
-        root.setSpacing(16)
+        root.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["md"])
+        root.setSpacing(SPACE["lg"])
         header = QHBoxLayout()
-        header.setSpacing(13)
+        header.setSpacing(SPACE["md"])
         mark = QLabel("▦")
         mark.setObjectName("brandMark")
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -232,10 +99,11 @@ class App(QWidget):
         body.setSpacing(18)
         self.setup_panel = QFrame()
         self.setup_panel.setObjectName("setupPanel")
-        self.setup_panel.setFixedWidth(292)
+        self.setup_panel.setMinimumWidth(260)
+        self.setup_panel.setMaximumWidth(340)
         setup = QVBoxLayout(self.setup_panel)
-        setup.setContentsMargins(18, 18, 18, 16)
-        setup.setSpacing(12)
+        setup.setContentsMargins(SPACE["lg"], SPACE["lg"], SPACE["lg"], SPACE["lg"])
+        setup.setSpacing(SPACE["md"])
         heading = QLabel("ملف العمل")
         heading.setObjectName("sectionTitle")
         setup.addWidget(heading)
@@ -243,8 +111,8 @@ class App(QWidget):
         self.drop_zone = QFrame()
         self.drop_zone.setObjectName("dropZone")
         drop_layout = QVBoxLayout(self.drop_zone)
-        drop_layout.setContentsMargins(12, 14, 12, 14)
-        drop_layout.setSpacing(8)
+        drop_layout.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
+        drop_layout.setSpacing(SPACE["sm"])
         self.selected_file = QLabel("اسحب ملف الجدول هنا")
         self.selected_file.setObjectName("selectedFile")
         self.selected_file.setTextFormat(Qt.TextFormat.PlainText)
@@ -270,7 +138,7 @@ class App(QWidget):
         self.path.textChanged.connect(self._update_selected_file)
         setup.addWidget(self.path)
         reference_row = QHBoxLayout()
-        reference_row.setSpacing(6)
+        reference_row.setSpacing(SPACE["sm"])
         self.reference_browse = QPushButton("الجدول القديم")
         self.reference_browse.setObjectName("referenceBrowse")
         self.reference_browse.setToolTip("اختياري: اختار جدولًا ممتلئًا بدل المكتبة لهذا التشغيل فقط.")
@@ -289,7 +157,7 @@ class App(QWidget):
 
         location_title = QHBoxLayout()
         location_label = QLabel("بيانات الموقع")
-        location_label.setObjectName("sectionTitle")
+        location_label.setObjectName("optionalSection")
         location_title.addWidget(location_label)
         location_title.addStretch()
         optional = QLabel("اختياري")
@@ -297,8 +165,8 @@ class App(QWidget):
         location_title.addWidget(optional)
         setup.addLayout(location_title)
         location_grid = QGridLayout()
-        location_grid.setHorizontalSpacing(10)
-        location_grid.setVerticalSpacing(6)
+        location_grid.setHorizontalSpacing(SPACE["sm"])
+        location_grid.setVerticalSpacing(SPACE["sm"])
         self.building = QLineEdit()
         self.zone = QLineEdit()
         self.room = QLineEdit()
@@ -331,8 +199,8 @@ class App(QWidget):
         result_panel = QFrame()
         result_panel.setObjectName("resultsPanel")
         result_layout = QVBoxLayout(result_panel)
-        result_layout.setContentsMargins(18, 18, 18, 16)
-        result_layout.setSpacing(14)
+        result_layout.setContentsMargins(SPACE["lg"], SPACE["lg"], SPACE["lg"], SPACE["lg"])
+        result_layout.setSpacing(SPACE["lg"])
         result_header = QHBoxLayout()
         result_title = QLabel("نتائج المطابقة")
         result_title.setObjectName("sectionTitle")
@@ -345,12 +213,12 @@ class App(QWidget):
         summary = QFrame()
         summary.setObjectName("summary")
         summary_layout = QHBoxLayout(summary)
-        summary_layout.setContentsMargins(10, 10, 10, 10)
+        summary_layout.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
         summary_layout.setSpacing(0)
         self.counts = {}
         for tier, (caption, _, _) in TIER_STYLE.items():
             metric = QVBoxLayout()
-            metric.setSpacing(1)
+            metric.setSpacing(SPACE["xxs"])
             number = QLabel("—")
             number.setObjectName("count_" + tier)
             number.setProperty("metric", True)
@@ -368,7 +236,7 @@ class App(QWidget):
         self.result_stack = QStackedWidget()
         self.empty_page = QWidget()
         empty_layout = QVBoxLayout(self.empty_page)
-        empty_layout.setSpacing(10)
+        empty_layout.setSpacing(SPACE["md"])
         empty_layout.addStretch()
         empty_layout.addWidget(SchedulePreview(), 0, Qt.AlignmentFlag.AlignCenter)
         self.empty_title = QLabel("ملفك جاهز للمطابقة؟")
@@ -381,6 +249,13 @@ class App(QWidget):
         self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_hint.setWordWrap(True)
         empty_layout.addWidget(self.empty_hint)
+        self.error_detail = QLabel()
+        self.error_detail.setObjectName("errorDetail")
+        self.error_detail.setTextFormat(Qt.TextFormat.PlainText)
+        self.error_detail.setWordWrap(True)
+        self.error_detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.error_detail.hide()
+        empty_layout.addWidget(self.error_detail)
         self.progress = QProgressBar()
         self.progress.setObjectName("busyProgress")
         self.progress.setRange(0, 0)
@@ -419,12 +294,23 @@ class App(QWidget):
         self.status.setWordWrap(True)
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         result_layout.addWidget(self.status)
+        self.output_path_label = QLabel()
+        self.output_path_label.setObjectName("outputPath")
+        self.output_path_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.output_path_label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.output_path_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.output_path_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.output_path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.output_path_label.hide()
+        result_layout.addWidget(self.output_path_label)
         actions = QHBoxLayout()
-        actions.setSpacing(8)
+        actions.setSpacing(SPACE["sm"])
         self.open_btn = QPushButton("فتح الملف الناتج")
+        self.open_btn.setObjectName("openButton")
         self.open_btn.setEnabled(False)
         self.open_btn.clicked.connect(self.open_output)
         self.details_btn = QPushButton("التقرير الكامل")
+        self.details_btn.setObjectName("detailsButton")
         self.details_btn.setEnabled(False)
         self.details_btn.clicked.connect(self.toggle_details)
         actions.addWidget(self.open_btn)
@@ -435,7 +321,7 @@ class App(QWidget):
         root.addLayout(body, 1)
 
         footer = QHBoxLayout()
-        footer.setSpacing(8)
+        footer.setSpacing(SPACE["sm"])
         self.chips = {}
         for caption in ("عائلات", "ثوابت", "أنماط تاج"):
             value = QLabel("—")
@@ -444,7 +330,7 @@ class App(QWidget):
             label.setObjectName("chipKey")
             footer.addWidget(value)
             footer.addWidget(label)
-            footer.addSpacing(9)
+            footer.addSpacing(SPACE["sm"])
             self.chips[caption] = value
         footer.addStretch()
         self.library_tag = QLabel("المكتبة: —")
@@ -495,6 +381,16 @@ class App(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_selected_file()
+        self._update_output_path()
+
+    def _update_output_path(self):
+        full = self.output_path or ""
+        if not full:
+            self.output_path_label.clear()
+            return
+        width = max(120, self.result_stack.width() - SPACE["lg"])
+        self.output_path_label.setText(self.output_path_label.fontMetrics().elidedText(
+            full, Qt.TextElideMode.ElideMiddle, width))
 
     def pick_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "اختار ملف الإكسل الفاضي", "", "Excel (*.xlsx *.xlsm)")
@@ -572,6 +468,8 @@ class App(QWidget):
         self.report = None
         self.table.setRowCount(0)
         self.details.clear()
+        self.error_detail.hide()
+        self.output_path_label.hide()
         self.details_btn.setText("التقرير الكامل")
         for number in self.counts.values():
             number.setText("—")
@@ -597,10 +495,17 @@ class App(QWidget):
         worker.deleteLater()
 
     def on_failed(self, message):
+        headline, hint = friendly_error(message)
         self.empty_title.setText("التعبئة ما اكتملتش")
-        self.empty_hint.setText("راجع الملف ورسالة الخطأ، وبعدها جرّب تاني.")
+        self.empty_hint.setText(hint)
+        self.error_detail.setText(str(message))
+        self.error_detail.show()
         self.result_count.setText("تعذّرت التعبئة")
-        self.setStatus(f"المحرك توقف: {message}", False)
+        for number in self.counts.values():
+            number.setText("—")
+        self.result_stack.setCurrentWidget(self.empty_page)
+        self.setStatus(headline, False)
+        self.status.setToolTip(literal_tooltip(message))
         if self.worker is None:
             self._set_busy(False)
 
@@ -614,6 +519,10 @@ class App(QWidget):
             self.counts[tier].setText(str(report[key]))
         self.result_count.setText(f"{report['rows']} صف تم فحصه")
         self.result_count.setToolTip(literal_tooltip(self.output_path))
+        self.error_detail.hide()
+        self.output_path_label.setToolTip(literal_tooltip(self.output_path))
+        self.output_path_label.show()
+        self._update_output_path()
         self.result_stack.setCurrentWidget(self.table if report["rows"] else self.empty_page)
         if not report["rows"]:
             self.empty_title.setText("مفيش صفوف قابلة للمطابقة")
@@ -637,7 +546,7 @@ class App(QWidget):
                     item.setData(Qt.ItemDataRole.UserRole, res["tier"])
                     item.setForeground(QColor(ink))
                 else:
-                    item.setFont(QFont("Cascadia Mono", 9))
+                    item.setFont(QFont("Cascadia Mono", 10))
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter if col != 2
                                       else Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 self.table.setItem(i, col, item)
@@ -654,6 +563,7 @@ class App(QWidget):
 
     def setStatus(self, text, ok):
         self.status.setText(text)
+        self.status.setToolTip("")
         self.status.setProperty("state", "busy" if ok == "busy" else "ok" if ok else "bad")
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)

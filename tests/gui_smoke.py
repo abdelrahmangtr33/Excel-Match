@@ -245,6 +245,36 @@ class DesktopSafetyTests(unittest.TestCase):
         self.assertEqual(self.window.status.property("state"), "ok")
         self.assertEqual(self.window.table.rowCount(), 9)
 
+    def test_failed_run_shows_friendly_reason_and_keeps_raw_detail(self):
+        self.window.path.setText(str(self.root / "missing.xlsx"))
+        QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
+        self.finish_worker(self.window.worker)
+        detail = self.widget("errorDetail")
+        self.assertTrue(detail.isVisible())
+        self.assertIn("FileNotFoundError", detail.text())
+        self.assertIn("مش موجود", self.window.status.text())
+        self.assertFalse(self.window.details_btn.isEnabled())
+        self.window.grab().save(str(self.previews / "error-friendly.png"))
+
+    def test_output_path_hidden_before_any_result(self):
+        self.assertFalse(self.widget("outputPath").isVisible())
+
+    def test_output_path_line_shows_saved_location_ltr(self):
+        self.window.on_done(deepcopy(self.report))
+        line = self.widget("outputPath")
+        self.assertTrue(line.isVisible())
+        self.assertTrue(line.text().endswith(Path(self.report["output"]).name))
+        self.assertIn(self.report["output"], line.toolTip())
+        self.assertEqual(line.layoutDirection(), Qt.LayoutDirection.LeftToRight)
+
+    def test_failure_after_success_returns_to_explanation_page(self):
+        self.window.on_done(deepcopy(self.report))
+        self.window.on_failed("PermissionError: [Errno 13] Permission denied: 'x.xlsx'")
+        self.assertIs(self.window.result_stack.currentWidget(), self.window.empty_page)
+        self.assertTrue(self.widget("errorDetail").isVisible())
+        self.assertIn("مفتوح", self.window.status.text())
+        self.assertEqual(self.widget("count_HIGH").text(), "—")
+
     def test_report_button_toggles_text_and_returns_to_table(self):
         self.window.on_done(deepcopy(self.report))
         QTest.mouseClick(self.window.details_btn, Qt.MouseButton.LeftButton)

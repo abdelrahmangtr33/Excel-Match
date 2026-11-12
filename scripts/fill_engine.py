@@ -142,18 +142,16 @@ def fill_sheet(ws, index, building, zone, room, report):
         tier, chosen = matchers.decide(scored)
         res["tier"] = tier
         res["score"] = scored[0][1] if scored else 0.0
+        candidates = matchers.ambiguous_candidates(scored) if tier == "AMBIGUOUS" else scored[:3]
         res["candidates"] = [
             {"family": index["families"][rid]["family_and_type_raw"], "score": s}
-            for rid, s in scored[:3]]
+            for rid, s in candidates]
 
         if tier == "HIGH":
             records = [index["families"][chosen]]
             res["record_id"] = chosen
         elif tier == "AMBIGUOUS":
-            # Records that tie at the top score: the engine cannot choose
-            # between them, so only what they agree on is proven for this row.
-            best = scored[0][1]
-            records = [index["families"][rid] for rid, s in scored if s >= best - 0.001]
+            records = [index["families"][rid] for rid, _ in candidates]
         else:
             records = []
 
@@ -223,6 +221,8 @@ def fill_sheet(ws, index, building, zone, room, report):
                 reason = "no_match"
             elif tier == "MEDIUM":
                 reason = "manual_review"
+            elif any(lib_header in rec.get("conflicted_columns", ()) for rec in records):
+                reason = "library_conflict"
             elif role == "ama_bim_tag":
                 reason = "unverified_instance_pattern"
             elif role == "ama_asset_code" and _agreed_value(records, lib_header) is not None:
@@ -257,6 +257,7 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
     report = {"target": str(target_path), "rows": 0, "high": 0, "medium": 0,
               "ambiguous": 0, "no_match": 0, "constants": index["constants"],
               "library_sources": index["generated_from"],
+              "library_conflicts": index.get("conflicts", []),
               "reference_path": str(reference_path) if reference_path else None,
               "column_summary": [], "project_constants_applied": {},
               "unmapped_columns": [], "sheets_skipped": [],
@@ -309,10 +310,15 @@ def render_report(report):
     lines.append(f"بلا مطابقة موثوقة، دون نقل بيانات العائلة: {report['no_match']}")
     lines.append("\nمصادر البيانات المستخدمة:")
     lines.extend(report["library_sources"])
+    for conflict in report.get("library_conflicts", []):
+        lines.append(f"  تعارض في المكتبة: {conflict['family']} / {conflict['column']}")
+        for entry in conflict["values"]:
+            lines.append(f"    {entry['file']} / {entry['sheet']} / صف {entry['row']}: {entry['value']}")
     reason_labels = {
         "no_match": "لا توجد مطابقة موثوقة في المرجع",
         "manual_review": "المطابقة تحتاج مراجعة",
         "candidate_disagreement": "المرشحون لا يتفقون على قيمة واحدة",
+        "library_conflict": "القيم المرجعية لهذا الحقل متعارضة وتحتاج مراجعة",
         "missing_reference_value": "القيمة غير موجودة أو غير موثوقة في سجل المرجع",
         "location_not_provided": "لم تُدخل بيانات الموقع",
         "missing_own_element_id": "رقم العنصر نفسه فاضي في الصف",

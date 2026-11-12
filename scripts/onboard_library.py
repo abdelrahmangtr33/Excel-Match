@@ -156,6 +156,7 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
     # Family records keyed by normalized Family and Type.
     families = {}
     conflicts = []
+    value_sources = {}
     for fname, sheet, rno, row in data_rows:
         fam_val = fam_value(row)
         key = matchers.normalize(fam_val)
@@ -165,25 +166,25 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
             if role in IDENTIFIER_ROLES or role in BUILDING_ROLES:
                 continue
             # Element numbers and tags belong to one element, so they stay out.
-            # Activity codes are system-level: the reference workbook carries
-            # them per family, so they are kept and dropped only on conflict.
             if role in ("ama_bim_tag", "ama_element_id"):
                 continue
             if v not in (None, ""):
                 values[h] = v
         tag_head = verified_tag_head(key)
+        source = {"file": fname, "sheet": sheet, "row": rno}
         if key in families:
             existing = families[key]
             for h, v in values.items():
                 if h in existing["values"] \
                         and str(existing["values"][h]).strip().lower() != str(v).strip().lower():
-                    conflicts.append({"family": fam_val, "column": h,
-                                      "kept": str(existing["values"][h]), "dropped": str(v),
-                                      "source": f"{fname}/{sheet} row {rno}"})
-                    if wio.column_role(h) == "ama_activity_id":
-                        existing.setdefault("drop_values", set()).add(h)
-                else:
-                    existing["values"].setdefault(h, v)
+                    conflicts.append({"family": fam_val, "column": h, "values": [
+                        {"value": existing["values"][h], **value_sources[key][h]},
+                        {"value": v, **source},
+                    ]})
+                    existing.setdefault("conflicted_columns", set()).add(h)
+                elif h not in existing["values"]:
+                    existing["values"][h] = v
+                    value_sources[key][h] = source
             if tag_head and not existing.get("tag_head"):
                 existing["tag_head"] = tag_head
             continue
@@ -197,12 +198,15 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
             "materials": info["materials"],
             "tag_head": tag_head,
             "values": values,
-            "source": {"file": fname, "sheet": sheet, "row": rno},
+            "source": source,
         }
+        value_sources[key] = dict.fromkeys(values, source)
 
     for rec in families.values():
-        for h in rec.pop("drop_values", set()):
-            rec["values"].pop(h, None)
+        if "conflicted_columns" in rec:
+            rec["conflicted_columns"] = sorted(rec["conflicted_columns"])
+            for h in rec["conflicted_columns"]:
+                rec["values"].pop(h)
 
     core_table = {}
     for key, rec in families.items():
@@ -235,6 +239,7 @@ def build_index(library_dir=LIBRARY_DIR, out_path=INDEX_PATH):
         "families": families,
         "core_table": core_table,
         "duplicate_cores": duplicate_cores,
+        "conflicts": conflicts,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -267,9 +272,9 @@ def print_summary(index, conflicts):
         for core, keys in index["duplicate_cores"].items():
             print(f"  {core}: {len(keys)} عائلات")
     if conflicts:
-        print(f"\nتعارضات قيم ({len(conflicts)}) — تم الاحتفاظ بأول قيمة:")
+        print(f"\nتعارضات قيم ({len(conflicts)}) — الحقول المتعارضة تحتاج مراجعة:")
         for c in conflicts[:20]:
-            print(f"  {c['family']} | {c['column']}: kept {c['kept']!r}, dropped {c['dropped']!r}")
+            print(f"  {c['family']} | {c['column']}: {c['values']}")
     print("\nعينة من الأسماء الجوهرية المستخرجة:")
     for key, rec in list(index["families"].items())[:15]:
         print(f"  {rec['family_and_type_raw']!r} -> core={rec['core']!r} ({rec['core_source']})")
