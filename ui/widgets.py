@@ -1,9 +1,11 @@
 """Reusable painted widgets."""
 
+from html import escape
+
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (
-    QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget,
+    QHeaderView, QSizePolicy, QTreeWidget, QTreeWidgetItem, QWidget,
 )
 
 from ui.theme import COLORS, TIER_STYLE
@@ -38,23 +40,75 @@ class SchedulePreview(QWidget):
         painter.end()
 
 
-class TierDelegate(QStyledItemDelegate):
-    """Paints the match tier as a text+color badge, never color alone."""
+class MatchResults(QTreeWidget):
+    """Show each match tier as a collapsible group in a single scrollable view."""
 
-    def paint(self, painter, option, index):
-        style = QStyleOptionViewItem(option)
-        self.initStyleOption(style, index)
-        style.text = ""
-        option.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, style, painter, option.widget)
-        caption, ink, paper = TIER_STYLE[index.data(Qt.ItemDataRole.UserRole)]
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setFont(QFont("Segoe UI", 10))
-        width = min(option.rect.width() - 8, painter.fontMetrics().horizontalAdvance(caption) + 22)
-        rect = QRectF(option.rect.center().x() - width / 2, option.rect.center().y() - 12, width, 24)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(paper))
-        painter.drawRoundedRect(rect, 11, 11)
-        painter.setPen(QColor(ink))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, caption)
-        painter.restore()
+    COLUMNS = ("الصف", "رقم العنصر", "العائلة والنوع", "الدرجة")
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("matchResults")
+        self.setAccessibleName("نتائج المطابقة حسب الفئة")
+        self.setHeaderLabels(self.COLUMNS)
+        self.setHeaderHidden(True)
+        self.setIndentation(16)
+        self.setUniformRowHeights(True)
+        self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        header = self.header()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.setColumnWidth(0, 126)
+        self.setColumnWidth(1, 100)
+        self.setColumnWidth(3, 64)
+        self.itemClicked.connect(self._toggle_group)
+
+    def _toggle_group(self, item, _column):
+        if item.parent() is None and item.childCount():
+            item.setExpanded(not item.isExpanded())
+
+    def keyPressEvent(self, event):
+        item = self.currentItem()
+        if (event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and item is not None and item.parent() is None):
+            self._toggle_group(item, 0)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def set_results(self, rows):
+        self.clear()
+        by_tier = {tier: [] for tier in TIER_STYLE}
+        for row in rows:
+            by_tier[row["tier"]].append(row)
+
+        for tier, (caption, ink, paper) in TIER_STYLE.items():
+            matches = by_tier[tier]
+            group = QTreeWidgetItem(self, [caption, "", "", str(len(matches))])
+            for column in range(self.columnCount()):
+                group.setBackground(column, QColor(COLORS["slate"]))
+            for column in (0, 3):
+                group.setForeground(column, QColor(ink))
+                group.setFont(column, QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+            group.setBackground(3, QColor(paper))
+            group.setTextAlignment(3, Qt.AlignmentFlag.AlignCenter)
+            if not matches:
+                continue
+            headings = QTreeWidgetItem(group, self.COLUMNS)
+            headings.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            for column in range(self.columnCount()):
+                headings.setBackground(column, QColor("#F1F5F6"))
+                headings.setForeground(column, QColor(COLORS["muted"]))
+                headings.setTextAlignment(column, Qt.AlignmentFlag.AlignLeft if column == 2
+                                          else Qt.AlignmentFlag.AlignCenter)
+            for index, row in enumerate(matches):
+                fields = (str(row["row"]), row.get("element_id", ""), row["family"], f"{row['score']:.0f}")
+                item = QTreeWidgetItem(group, fields)
+                for column, value in enumerate(fields):
+                    item.setToolTip(column, "<qt>" + escape(value) + "</qt>")
+                    item.setFont(column, QFont("Cascadia Mono", 10))
+                    item.setTextAlignment(column, Qt.AlignmentFlag.AlignLeft if column == 2
+                                          else Qt.AlignmentFlag.AlignCenter)
+                    if index % 2:
+                        item.setBackground(column, QColor(COLORS["slate"]))
+            group.setExpanded(tier == "HIGH" and len(matches) <= 5)

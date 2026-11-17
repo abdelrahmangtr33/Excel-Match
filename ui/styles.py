@@ -19,6 +19,7 @@ QLabel#optional { color: %(muted)s; background: %(slate)s;
                  border-radius: %(r_control)spx; padding: 2px %(r_control)spx; font-size: %(t_hint)spx; }
 QFrame#setupPanel, QFrame#resultsPanel { background: %(paper)s;
     border: 1px solid %(line)s; border-radius: %(r_card)spx; }
+QScrollArea#setupScroll, QWidget#setupContent { background: %(paper)s; }
 QFrame#dropZone { background: #F7FBF9; border: 1px dashed #9CC9B7; border-radius: %(r_inner)spx; }
 QFrame#dropZone[dragging="true"] { background: #DDF1E7; border: 2px solid %(green)s; }
 QLabel#selectedFile { font-size: %(t_body_small)spx; font-weight: 600; }
@@ -33,6 +34,13 @@ QPushButton { background: %(paper)s; border: 1px solid %(line)s; border-radius: 
               padding: 8px 14px; min-height: 20px; font-weight: 600; }
 QPushButton:hover { background: %(mint)s; border-color: #A8C4BD; }
 QPushButton:pressed { background: #DDEEE6; }
+QPushButton#referenceToggle { text-align: right; padding: 4px 8px; color: %(muted)s; }
+QPushButton#referenceToggle:checked { background: %(mint)s; }
+QLabel#sourceStatus { color: %(green_dark)s; font-weight: 600; }
+QTreeWidget#matchResults { background: %(paper)s; border: 1px solid %(line)s;
+                          border-radius: %(r_control)spx; }
+QTreeWidget#matchResults::item { height: 34px; border-bottom: 1px solid %(line)s; }
+QTreeWidget#matchResults::item:selected { background: #E1F0EA; color: %(ink)s; }
 QPushButton:focus { border: 2px solid %(green)s; padding: 7px 13px; }
 QPushButton:disabled { color: #8D9D9F; background: %(slate)s; border-color: #E7EDEC; }
 QPushButton#fillButton { background: %(green)s; color: white; border-color: %(green)s;
@@ -68,13 +76,6 @@ QLabel#status[state="bad"] { background: #FBECE9; color: #A33E39; }
 QLabel#status[state="busy"] { background: #EDF4F8; color: #365D72; }
 QProgressBar { border: none; background: #DDEAE4; border-radius: 3px; max-height: 6px; }
 QProgressBar::chunk { background: %(green)s; border-radius: 3px; }
-QTableWidget { background: %(paper)s; alternate-background-color: #F8FAFB; border: none;
-               selection-background-color: #E1F0EA; selection-color: %(ink)s; }
-QTableWidget::item { border: none; padding: 0px %(r_control)spx; }
-QTableWidget::item:selected { background: #E1F0EA; color: %(ink)s; }
-QHeaderView::section { background: #F1F5F6; color: %(muted)s; border: none;
-                       border-bottom: 1px solid %(line)s; padding: 10px %(r_control)spx;
-                       font-size: %(t_caption)spx; font-weight: 600; }
 QTextEdit { background: #FAFCFB; border: 1px solid %(line)s; border-radius: 9px;
             padding: %(r_inner)spx; font-family: %(font)s; font-size: %(t_body_small)spx; }
 QScrollBar:vertical { background: %(slate)s; width: 10px; margin: 0; }

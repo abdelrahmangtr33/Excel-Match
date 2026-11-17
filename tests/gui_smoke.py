@@ -84,12 +84,61 @@ class DesktopSafetyTests(unittest.TestCase):
 
     def test_idle_explains_next_step_without_fake_results(self):
         self.assertTrue(self.widget("emptyState").isVisible())
-        self.assertFalse(self.window.table.isVisible())
+        self.assertFalse(self.window.results.isVisible())
         self.assertFalse(self.window.open_btn.isEnabled())
         self.assertFalse(self.window.details_btn.isEnabled())
         self.assertEqual(self.widget("count_HIGH").text(), "—")
         self.assertEqual(self.window.chips["عائلات"].text(), "12")
         self.window.grab().save(str(self.previews / "idle.png"))
+
+    def test_results_grouped_in_summary_order_and_keyboard_expandable(self):
+        self.window.on_done(deepcopy(self.report))
+        tree = self.window.results
+        groups = [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
+        self.assertEqual([group.text(0) for group in groups],
+                         [style[0] for style in app_mod.TIER_STYLE.values()])
+        self.assertEqual([group.text(3) for group in groups], ["5", "1", "1", "2"])
+        self.assertEqual([group.childCount() - 1 for group in groups], [5, 1, 1, 2])
+        self.assertEqual([group.isExpanded() for group in groups], [True, False, False, False])
+        self.qapp.processEvents()
+        target = tree.visualItemRect(groups[2]).center()
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=target)
+        self.assertTrue(groups[2].isExpanded())
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=target)
+        self.assertFalse(groups[2].isExpanded())
+        tree.setCurrentItem(groups[1])
+        QTest.keyClick(tree, Qt.Key.Key_Space)
+        self.assertTrue(groups[1].isExpanded())
+        self.window.toggle_details()
+        self.window.toggle_details()
+        self.assertTrue(groups[1].isExpanded())
+        self.window.on_done(deepcopy(self.report))
+        self.assertFalse(tree.topLevelItem(1).isExpanded())
+
+    def test_large_confirmed_group_leaves_other_groups_in_view(self):
+        report = deepcopy(self.report)
+        confirmed = next(row for row in report["results"] if row["tier"] == "HIGH")
+        report["results"].extend([confirmed] * 250)
+        report["high"] += 250
+        report["rows"] += 250
+        self.window.on_done(report)
+        tree = self.window.results
+        self.qapp.processEvents()
+        self.assertFalse(tree.topLevelItem(0).isExpanded())
+        self.assertTrue(tree.viewport().rect().contains(tree.visualItemRect(tree.topLevelItem(3))))
+        tree.topLevelItem(0).setExpanded(True)
+        self.assertEqual(tree.topLevelItem(0).childCount(), 256)
+
+    def test_initial_layout_matches_approved_preview(self):
+        self.assertTrue(self.widget("summary", app_mod.QFrame).isVisible())
+        self.assertEqual(self.widget("title").text(), "مطابقة وتعبئة الجداول")
+        self.assertTrue(self.window.path.isVisible())
+        self.assertTrue(self.window.building.isVisible())
+        self.assertFalse(self.window.reference_browse.isVisible())
+        self.assertFalse(self.window.status.isVisible())
+        self.assertEqual(self.window.source_status.text(), "الفهرس المحفوظ")
+        QTest.mouseClick(self.window.reference_toggle, Qt.MouseButton.LeftButton)
+        self.assertTrue(self.window.reference_browse.isVisible())
 
     def test_reference_folder_button_and_fill_use_current_sources(self):
         with tempfile.TemporaryDirectory(dir=self.root) as temp, patch.object(app_mod, "SKILL_DIR", Path(temp)):
@@ -140,9 +189,12 @@ class DesktopSafetyTests(unittest.TestCase):
             wb.active["I3"] = "SELECTED-ACTIVITY"
             wb.save(selected)
         original_index = (self.root / "index" / "library_index.json").read_bytes()
+        self.window.reference_toggle.setChecked(True)
         with patch.object(app_mod.QFileDialog, "getOpenFileName", return_value=(str(selected), "")):
             QTest.mouseClick(self.window.reference_browse, Qt.MouseButton.LeftButton)
         self.assertEqual(Path(self.window.reference.text()), selected)
+        self.assertEqual(self.window.source_status.text(), "مرجع واحد")
+        self.assertEqual(self.window.reference_name.text(), selected.name)
         self.window.path.setText(str(self.target))
         QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
         self.finish_worker(self.window.worker)
@@ -151,13 +203,15 @@ class DesktopSafetyTests(unittest.TestCase):
             self.assertEqual(wb.active["I3"].value, "SELECTED-ACTIVITY")
         self.assertIn("selected-reference.xlsx", self.window.details.toPlainText())
         self.assertEqual((self.root / "index" / "library_index.json").read_bytes(), original_index)
-        self.window.reference.clear()
+        QTest.mouseClick(self.window.clear_reference, Qt.MouseButton.LeftButton)
+        self.assertEqual(self.window.source_status.text(), "الفهرس المحفوظ")
         QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
         self.finish_worker(self.window.worker)
         with closing(load_workbook(self.window.output_path)) as wb:
             self.assertEqual(wb.active["I3"].value, "ACT-10")
 
     def test_cancel_reference_picker_keeps_the_existing_choice(self):
+        self.window.reference_toggle.setChecked(True)
         self.window.reference.setText("chosen.xlsx")
         with patch.object(app_mod.QFileDialog, "getOpenFileName", return_value=("", "")):
             QTest.mouseClick(self.window.reference_browse, Qt.MouseButton.LeftButton)
@@ -203,9 +257,11 @@ class DesktopSafetyTests(unittest.TestCase):
         self.assertTrue(self.window.fill_btn.isEnabled())
         self.assertFalse(self.widget("busyProgress", QProgressBar).isVisible())
         self.assertEqual(self.window.report["validation_errors"], [])
-        self.assertEqual(self.window.table.rowCount(), 9)
-        self.assertEqual(self.window.table.item(0, 1).text(), "T-001")
-        self.assertEqual(self.window.table.item(7, 3).text(), "متوسطة")
+        self.assertEqual(sum(group.childCount() - 1 for group in
+                             (self.window.results.topLevelItem(i)
+                              for i in range(self.window.results.topLevelItemCount()))), 9)
+        self.assertEqual(self.window.results.topLevelItem(0).child(1).text(1), "T-001")
+        self.assertEqual(self.window.results.topLevelItem(1).text(0), "متوسطة")
         for tier, expected in (("HIGH", "5"), ("MEDIUM", "1"), ("AMBIGUOUS", "1"), ("NO_MATCH", "2")):
             self.assertEqual(self.widget("count_" + tier).text(), expected)
         with closing(load_workbook(self.window.output_path)) as workbook:
@@ -259,14 +315,16 @@ class DesktopSafetyTests(unittest.TestCase):
         self.assertFalse(self.window.open_btn.isEnabled())
         self.assertFalse(self.window.details_btn.isEnabled())
         self.assertIsNone(self.window.output_path)
-        self.assertEqual(self.window.table.rowCount(), 0)
+        self.assertEqual(self.window.results.topLevelItemCount(), 0)
         self.assertTrue(self.window.fill_btn.isEnabled())
         self.window.grab().save(str(self.previews / "error.png"))
         self.window.path.setText(str(self.target))
         QTest.mouseClick(self.window.fill_btn, Qt.MouseButton.LeftButton)
         self.finish_worker(self.window.worker)
         self.assertEqual(self.window.status.property("state"), "ok")
-        self.assertEqual(self.window.table.rowCount(), 9)
+        self.assertEqual(sum(group.childCount() - 1 for group in
+                             (self.window.results.topLevelItem(i)
+                              for i in range(self.window.results.topLevelItemCount()))), 9)
 
     def test_failed_run_shows_friendly_reason_and_keeps_raw_detail(self):
         self.window.path.setText(str(self.root / "missing.xlsx"))
@@ -306,7 +364,7 @@ class DesktopSafetyTests(unittest.TestCase):
         self.assertEqual(self.window.details_btn.text(), "العودة للنتائج")
         QTest.mouseClick(self.window.details_btn, Qt.MouseButton.LeftButton)
         self.assertFalse(self.window.details.isVisible())
-        self.assertTrue(self.window.table.isVisible())
+        self.assertTrue(self.window.results.isVisible())
         self.assertEqual(self.window.details_btn.text(), "التقرير الكامل")
 
     def test_validation_failure_is_not_styled_as_success(self):
@@ -330,10 +388,14 @@ class DesktopSafetyTests(unittest.TestCase):
                 self.assertLessEqual(self.window.width(), width)
                 for control in (self.window.fill_btn, self.window.open_btn, self.window.details_btn,
                                 self.window.path, self.window.building, self.window.room):
+                    if self.window.setup_scroll.isAncestorOf(control):
+                        self.window.setup_scroll.ensureWidgetVisible(control, 0, 0)
+                        self.qapp.processEvents()
+                    self.assertTrue(control.isVisible())
                     top_left = control.mapTo(self.window, QPoint(0, 0))
                     self.assertTrue(self.window.rect().contains(top_left))
                     self.assertTrue(self.window.rect().contains(top_left + QPoint(control.width() - 1, control.height() - 1)))
-                self.assertGreaterEqual(self.window.table.viewport().height(), 150)
+                self.assertGreaterEqual(self.window.results.viewport().height(), 150)
                 self.window.grab().save(str(self.previews / f"size-{width}.png"))
 
     def test_zero_row_report_explains_empty_results(self):
@@ -342,7 +404,7 @@ class DesktopSafetyTests(unittest.TestCase):
         self.window.on_done(report)
         self.assertTrue(self.widget("emptyState").isVisible())
         self.assertEqual(self.widget("count_HIGH").text(), "0")
-        self.assertEqual(self.window.table.rowCount(), 0)
+        self.assertEqual(self.window.results.topLevelItemCount(), 0)
 
     def test_missing_library_is_not_reported_ready(self):
         with patch.object(app_mod, "SKILL_DIR", self.root / "missing-library"):
@@ -368,8 +430,10 @@ class DesktopSafetyTests(unittest.TestCase):
         self.window.activateWindow()
         self.widget("browseButton", QPushButton).setFocus()
         self.qapp.processEvents()
-        for expected in (self.window.path, self.window.reference_browse, self.window.reference,
-                         self.window.building, self.window.zone, self.window.room, self.window.fill_btn):
+        self.window.reference_toggle.setChecked(True)
+        for expected in (self.window.path, self.window.reference_toggle, self.window.reference_browse,
+                         self.window.reference, self.window.building, self.window.zone,
+                         self.window.room, self.window.fill_btn):
             QTest.keyClick(self.qapp.focusWidget(), Qt.Key.Key_Tab)
             self.assertIs(self.qapp.focusWidget(), expected)
 
@@ -401,7 +465,7 @@ class DesktopSafetyTests(unittest.TestCase):
         report["results"][0]["family"] = name
         self.window.on_done(report)
         document = QTextDocument()
-        document.setHtml(self.window.table.item(0, 2).toolTip())
+        document.setHtml(self.window.results.topLevelItem(0).child(1).toolTip(2))
         self.assertEqual(document.toPlainText(), name)
         self.window.path.setText(str(self.root / "<b>schedule.xlsx"))
         document.setHtml(self.widget("selectedFile").toolTip())

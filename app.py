@@ -7,11 +7,11 @@ from html import escape
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QIcon
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
-    QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
+    QTextEdit, QVBoxLayout, QWidget,
 )
 
 # Frozen builds read the user's library beside the executable, not in the unpack directory.
@@ -25,10 +25,11 @@ from onboard_library import reference_files
 from ui.messages import friendly_error
 from ui.styles import build_stylesheet
 from ui.theme import SPACE, TIER_STYLE
-from ui.widgets import SchedulePreview, TierDelegate
+from ui.widgets import SchedulePreview, MatchResults
 
 ICON_PATH = SKILL_DIR / "app_icon.ico"
 STYLE = build_stylesheet()
+TITLE = "مطابقة وتعبئة الجداول"
 
 def literal_tooltip(text):
     return "<qt>" + escape(str(text)).replace("\n", "<br>") + "</qt>"
@@ -57,7 +58,7 @@ class App(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("appRoot")
-        self.setWindowTitle("Excel Fill — excel-match-v1")
+        self.setWindowTitle(TITLE)
         if ICON_PATH.exists():
             self.setWindowIcon(QIcon(str(ICON_PATH)))
         self.resize(1180, 780)
@@ -81,24 +82,18 @@ class App(QWidget):
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
         mark.setFixedSize(52, 52)
         header.addWidget(mark)
-        titles = QVBoxLayout()
-        titles.setSpacing(2)
-        title = QLabel("تعبئة الجداول")
+        title = QLabel(TITLE)
         title.setObjectName("title")
-        subtitle = QLabel("من مكتبتك الموثّقة، من غير تخمين")
-        subtitle.setObjectName("subtitle")
-        titles.addWidget(title)
-        titles.addWidget(subtitle)
-        header.addLayout(titles)
+        header.addWidget(title)
         header.addStretch()
         self.library_state = QLabel("المكتبة")
         self.library_state.setObjectName("libraryState")
-        header.addWidget(self.library_state, 0, Qt.AlignmentFlag.AlignVCenter)
         self.library_browse = QPushButton("فتح فولدر المراجع")
         self.library_browse.setObjectName("libraryBrowse")
         self.library_browse.setToolTip("حط جداول الإكسيل الممتلئة هنا. التطبيق هيقرأها وقت كل تعبئة.")
         self.library_browse.clicked.connect(self.open_library_folder)
-        header.addWidget(self.library_browse, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.library_state)
+        header.addWidget(self.library_browse)
         root.addLayout(header)
 
         body = QHBoxLayout()
@@ -107,9 +102,20 @@ class App(QWidget):
         self.setup_panel.setObjectName("setupPanel")
         self.setup_panel.setMinimumWidth(260)
         self.setup_panel.setMaximumWidth(340)
-        setup = QVBoxLayout(self.setup_panel)
-        setup.setContentsMargins(SPACE["lg"], SPACE["lg"], SPACE["lg"], SPACE["lg"])
-        setup.setSpacing(SPACE["md"])
+        setup_shell = QVBoxLayout(self.setup_panel)
+        setup_shell.setContentsMargins(SPACE["lg"], SPACE["lg"], SPACE["lg"], SPACE["lg"])
+        setup_shell.setSpacing(SPACE["md"])
+        self.setup_scroll = QScrollArea()
+        self.setup_scroll.setObjectName("setupScroll")
+        self.setup_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.setup_scroll.setWidgetResizable(True)
+        self.setup_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setup_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        setup_content = QWidget()
+        setup_content.setObjectName("setupContent")
+        setup = QVBoxLayout(setup_content)
+        setup.setContentsMargins(0, 0, 0, 0)
+        setup.setSpacing(SPACE["sm"])
         heading = QLabel("ملف العمل")
         heading.setObjectName("sectionTitle")
         setup.addWidget(heading)
@@ -143,33 +149,58 @@ class App(QWidget):
         self.path.setAcceptDrops(False)
         self.path.textChanged.connect(self._update_selected_file)
         setup.addWidget(self.path)
-        reference_row = QHBoxLayout()
-        reference_row.setSpacing(SPACE["sm"])
-        self.reference_browse = QPushButton("الجدول القديم")
+        source_title = QLabel("مصدر التعبئة")
+        source_title.setObjectName("optionalSection")
+        setup.addWidget(source_title)
+        self.source_status = QLabel()
+        self.source_status.setObjectName("sourceStatus")
+        self.source_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.source_status.setWordWrap(True)
+        setup.addWidget(self.source_status)
+        self.reference_name = QLabel()
+        self.reference_name.setTextFormat(Qt.TextFormat.PlainText)
+        self.reference_name.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.reference_name.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.reference_name.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.reference_name.setWordWrap(True)
+        self.reference_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.reference_name.hide()
+        setup.addWidget(self.reference_name)
+        self.reference_toggle = QPushButton("خيارات المرجع")
+        self.reference_toggle.setCheckable(True)
+        self.reference_toggle.setObjectName("referenceToggle")
+        setup.addWidget(self.reference_toggle)
+        reference_options = QWidget()
+        options_layout = QVBoxLayout(reference_options)
+        options_layout.setContentsMargins(0, 0, 0, 0)
+        options_layout.setSpacing(SPACE["sm"])
+        self.reference_browse = QPushButton("اختار مرجع واحد")
         self.reference_browse.setObjectName("referenceBrowse")
-        self.reference_browse.setToolTip("اختياري: اختار جدولًا ممتلئًا بدل المكتبة لهذا التشغيل فقط.")
+        self.reference_browse.setToolTip("اختار جدولًا ممتلئًا لاستخدامه لوحده في التعبئة.")
         self.reference_browse.clicked.connect(self.pick_reference)
+        options_layout.addWidget(self.reference_browse)
         self.reference = QLineEdit()
         self.reference.setObjectName("referencePath")
-        self.reference.setAccessibleName("مسار الجدول القديم")
-        self.reference.setPlaceholderText("المكتبة الحالية")
+        self.reference.setAccessibleName("مسار المرجع المختار")
+        self.reference.setPlaceholderText("أو الصق مسار المرجع هنا")
         self.reference.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.reference.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.reference.setClearButtonEnabled(True)
         self.reference.setAcceptDrops(False)
         self.reference.textChanged.connect(self._update_reference)
-        reference_row.addWidget(self.reference_browse)
-        reference_row.addWidget(self.reference, 1)
-        setup.addLayout(reference_row)
+        options_layout.addWidget(self.reference)
+        self.clear_reference = QPushButton("ارجع للمكتبة")
+        self.clear_reference.clicked.connect(self.reference.clear)
+        self.clear_reference.hide()
+        options_layout.addWidget(self.clear_reference)
+        reference_options.hide()
+        self.reference_toggle.toggled.connect(reference_options.setVisible)
+        setup.addWidget(reference_options)
 
-        location_title = QHBoxLayout()
-        location_label = QLabel("بيانات الموقع")
-        location_label.setObjectName("optionalSection")
-        location_title.addWidget(location_label)
-        location_title.addStretch()
-        optional = QLabel("اختياري")
-        optional.setObjectName("optional")
-        location_title.addWidget(optional)
-        setup.addLayout(location_title)
+        location_title = QLabel("بيانات الموقع · اختياري")
+        location_title.setObjectName("optionalSection")
+        setup.addWidget(location_title)
+        self.location_fields = QWidget()
         location_grid = QGridLayout()
         location_grid.setHorizontalSpacing(SPACE["sm"])
         location_grid.setVerticalSpacing(SPACE["sm"])
@@ -190,16 +221,20 @@ class App(QWidget):
         location_grid.addWidget(QLabel("الغرفة"), 2, 1)
         location_grid.addWidget(self.zone, 3, 0)
         location_grid.addWidget(self.room, 3, 1)
-        setup.addLayout(location_grid)
+        location_grid.setContentsMargins(0, 0, 0, 0)
+        self.location_fields.setLayout(location_grid)
+        setup.addWidget(self.location_fields)
         setup.addStretch(1)
+        self.setup_scroll.setWidget(setup_content)
+        setup_shell.addWidget(self.setup_scroll, 1)
         self.fill_btn = QPushButton("عبّي الملف")
         self.fill_btn.setObjectName("fillButton")
         self.fill_btn.clicked.connect(self.start_fill)
-        setup.addWidget(self.fill_btn)
+        setup_shell.addWidget(self.fill_btn)
         note = QLabel("ملفك الأصلي يفضل زي ما هو.\nالناتج بيتحفظ في نسخة منفصلة.")
         note.setObjectName("trustNote")
         note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        setup.addWidget(note)
+        setup_shell.addWidget(note)
         body.addWidget(self.setup_panel)
 
         result_panel = QFrame()
@@ -216,7 +251,7 @@ class App(QWidget):
         self.result_count.setObjectName("resultCount")
         result_header.addWidget(self.result_count)
         result_layout.addLayout(result_header)
-        summary = QFrame()
+        summary = self.summary = QFrame()
         summary.setObjectName("summary")
         summary_layout = QHBoxLayout(summary)
         summary_layout.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
@@ -238,7 +273,6 @@ class App(QWidget):
             summary_layout.addLayout(metric, 1)
             self.counts[tier] = number
         result_layout.addWidget(summary)
-
         self.result_stack = QStackedWidget()
         self.empty_page = QWidget()
         empty_layout = QVBoxLayout(self.empty_page)
@@ -272,29 +306,15 @@ class App(QWidget):
         empty_layout.addStretch()
         self.result_stack.addWidget(self.empty_page)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["الصف", "رقم العنصر", "العائلة والنوع", "المطابقة", "الدرجة"])
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        for col, width in ((0, 48), (1, 96), (3, 106), (4, 58)):
-            self.table.setColumnWidth(col, width)
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(42)
-        self.table.setShowGrid(False)
-        self.table.setWordWrap(False)
-        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setAlternatingRowColors(True)
-        self.table.setItemDelegateForColumn(3, TierDelegate(self.table))
-        self.result_stack.addWidget(self.table)
+        self.results = MatchResults()
+        self.result_stack.addWidget(self.results)
         self.details = QTextEdit()
         self.details.setReadOnly(True)
         self.result_stack.addWidget(self.details)
         result_layout.addWidget(self.result_stack, 1)
 
-        self.status = QLabel("جاهز — التعبئة بتتم على جهازك.")
+        self.status = QLabel()
+        self.status.hide()
         self.status.setObjectName("status")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -348,9 +368,10 @@ class App(QWidget):
         for button in (self.browse, self.reference_browse, self.library_browse,
                        self.fill_btn, self.open_btn, self.details_btn):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-        controls = (self.browse, self.path, self.reference_browse, self.reference,
-                    self.building, self.zone, self.room, self.fill_btn,
-                    self.table, self.open_btn, self.details_btn)
+        controls = (self.library_browse, self.browse, self.path, self.reference_toggle,
+                    self.reference_browse, self.reference, self.clear_reference,
+                    self.building, self.zone, self.room, self.fill_btn, self.results,
+                    self.open_btn, self.details_btn)
         for first, second in zip(controls, controls[1:]):
             self.setTabOrder(first, second)
 
@@ -364,31 +385,36 @@ class App(QWidget):
             return
         index_path = SKILL_DIR / "index" / "library_index.json"
         if not index_path.exists():
-            self.library_state.setText("المكتبة غير جاهزة")
-            self.library_state.setProperty("state", "bad")
+            self._set_library_source("المكتبة غير جاهزة", bad=True)
             self.setStatus("افتح فولدر المراجع وحط فيه جداول الإكسيل الممتلئة.", False)
             return
         try:
             index = fill_engine.load_index(index_path)
         except (Exception, SystemExit) as exc:
-            self.library_state.setText("تعذّر قراءة المكتبة")
-            self.library_state.setProperty("state", "bad")
+            self._set_library_source("تعذّر قراءة المكتبة", bad=True)
             self.setStatus(f"الفهرس مقروءش: {exc}", False)
             return
         heads = {rec.get("tag_head") for rec in index["families"].values() if rec.get("tag_head")}
         self.chips["عائلات"].setText(str(len(index["families"])))
         self.chips["ثوابت"].setText(str(len(index["constants"])))
         self.chips["أنماط تاج"].setText(str(len(heads)))
-        self.library_state.setText("المكتبة جاهزة")
+        self._set_library_source("الفهرس المحفوظ")
         sources = ", ".join(index["generated_from"])
         self.library_tag.setText("المكتبة: " + sources)
         self.library_tag.setToolTip(literal_tooltip(sources))
 
-    def _show_folder_sources(self, names):
-        self.library_state.setText(f"المراجع: {len(names)}" if names else "فولدر المراجع فاضي")
-        self.library_state.setProperty("state", "" if names else "bad")
+    def _set_library_source(self, name, headline=None, bad=False, show_source=True):
+        if show_source:
+            self.source_status.setText(name)
+        self.library_state.setText(headline or name)
+        self.library_state.setProperty("state", "bad" if bad else "")
         self.library_state.style().unpolish(self.library_state)
         self.library_state.style().polish(self.library_state)
+
+    def _show_folder_sources(self, names):
+        self._set_library_source("فولدر المراجع" if names else "فولدر المراجع فاضي",
+                                 f"فولدر المراجع · {len(names)}" if names else None, bad=not names,
+                                 show_source=not self.reference.text().strip())
         sources = ", ".join(names)
         self.library_tag.setText("المكتبة: " + (sources or "—"))
         self.library_tag.setToolTip(literal_tooltip(sources))
@@ -398,6 +424,8 @@ class App(QWidget):
         try:
             folder.mkdir(exist_ok=True)
             os.startfile(str(folder))
+            if not self.reference.text().strip():
+                self._load_library_stats()
         except OSError as exc:
             self.setStatus("تعذّر فتح فولدر المراجع.", False)
             self.status.setToolTip(literal_tooltip(str(exc)))
@@ -409,6 +437,9 @@ class App(QWidget):
         self.selected_file.setText(self.selected_file.fontMetrics().elidedText(
             text, Qt.TextElideMode.ElideMiddle, max(80, self.selected_file.width())))
         self.path.setToolTip(literal_tooltip(self.path.text()) if self.path.text() else "")
+        self.selected_file.setLayoutDirection(Qt.LayoutDirection.LeftToRight if name
+                                              else Qt.LayoutDirection.RightToLeft)
+        self.browse.setText("تغيير الملف" if name else "اختار ملف")
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -431,15 +462,19 @@ class App(QWidget):
 
     def pick_reference(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "اختار الجدول القديم الممتلئ والموثوق", "", "Excel (*.xlsx *.xlsm)")
+            self, "اختار جدولًا مرجعيًا ممتلئًا", "", "Excel (*.xlsx *.xlsm)")
         if path:
             self.reference.setText(path)
 
     def _update_reference(self):
         path = self.reference.text().strip()
-        self.reference.setToolTip(literal_tooltip(path) if path else "المكتبة الحالية هي المرجع.")
+        self.reference_name.setText(Path(path).name if path else "")
+        self.reference_name.setToolTip(literal_tooltip(path) if path else "")
+        self.reference_name.setVisible(bool(path))
+        self.clear_reference.setVisible(bool(path))
+        self.reference.setToolTip(literal_tooltip(path) if path else "")
         if path:
-            self.library_state.setText("مرجع مختار لهذا التشغيل")
+            self.source_status.setText("مرجع واحد")
             self.library_tag.setText("المرجع: " + Path(path).name)
             self.library_tag.setToolTip(literal_tooltip(path))
             for value in self.chips.values():
@@ -481,6 +516,7 @@ class App(QWidget):
     def _set_busy(self, busy):
         self.busy = busy
         for widget in (self.path, self.browse, self.reference, self.reference_browse, self.library_browse,
+                       self.clear_reference,
                        self.building, self.zone, self.room, self.fill_btn):
             widget.setEnabled(not busy)
         self.fill_btn.setText("جاري التعبئة…" if busy else "عبّي الملف")
@@ -500,7 +536,7 @@ class App(QWidget):
             self._load_library_stats()
         self.output_path = None
         self.report = None
-        self.table.setRowCount(0)
+        self.results.clear()
         self.details.clear()
         self.error_detail.hide()
         self.output_path_label.hide()
@@ -553,7 +589,10 @@ class App(QWidget):
             for caption, key in (("عائلات", "families"), ("ثوابت", "constants"),
                                  ("أنماط تاج", "tag_patterns")):
                 self.chips[caption].setText(str(stats[key]))
-        self._fill_table(report)
+        if report["rows"]:
+            self.results.set_results(report["results"])
+        else:
+            self.results.clear()
         self.details.setPlainText(fill_engine.render_report(report))
         self.details_btn.setText("التقرير الكامل")
         for tier, key in (("HIGH", "high"), ("MEDIUM", "medium"), ("AMBIGUOUS", "ambiguous"), ("NO_MATCH", "no_match")):
@@ -564,7 +603,7 @@ class App(QWidget):
         self.output_path_label.setToolTip(literal_tooltip(self.output_path))
         self.output_path_label.show()
         self._update_output_path()
-        self.result_stack.setCurrentWidget(self.table if report["rows"] else self.empty_page)
+        self.result_stack.setCurrentWidget(self.results if report["rows"] else self.empty_page)
         if not report["rows"]:
             self.empty_title.setText("مفيش صفوف قابلة للمطابقة")
             self.empty_hint.setText("راجع عناوين الأعمدة والصفوف في الملف.\nالتقرير الكامل فيه تفاصيل الفحص.")
@@ -575,26 +614,9 @@ class App(QWidget):
         if self.worker is None:
             self._set_busy(False)
 
-    def _fill_table(self, report):
-        self.table.setRowCount(len(report["results"]))
-        for i, res in enumerate(report["results"]):
-            caption, ink, _ = TIER_STYLE[res["tier"]]
-            cells = [str(res["row"]), res.get("element_id", ""), res["family"], caption, f"{res['score']:.0f}"]
-            for col, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                item.setToolTip(literal_tooltip(text))
-                if col == 3:
-                    item.setData(Qt.ItemDataRole.UserRole, res["tier"])
-                    item.setForeground(QColor(ink))
-                else:
-                    item.setFont(QFont("Cascadia Mono", 10))
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter if col != 2
-                                      else Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-                self.table.setItem(i, col, item)
-
     def toggle_details(self):
         showing = self.result_stack.currentWidget() is self.details
-        self.result_stack.setCurrentWidget((self.table if self.report["rows"] else self.empty_page)
+        self.result_stack.setCurrentWidget((self.results if self.report["rows"] else self.empty_page)
                                            if showing else self.details)
         self.details_btn.setText("التقرير الكامل" if showing else "العودة للنتائج")
 
@@ -604,6 +626,7 @@ class App(QWidget):
 
     def setStatus(self, text, ok):
         self.status.setText(text)
+        self.status.setVisible(bool(text))
         self.status.setToolTip("")
         self.status.setProperty("state", "busy" if ok == "busy" else "ok" if ok else "bad")
         self.status.style().unpolish(self.status)
