@@ -26,6 +26,7 @@ from ui.messages import friendly_error
 from ui.styles import build_stylesheet
 from ui.theme import SPACE, TIER_STYLE
 from ui.widgets import SchedulePreview, MatchResults
+from ui.review import ReviewDialog
 
 ICON_PATH = SKILL_DIR / "app_icon.ico"
 STYLE = build_stylesheet()
@@ -67,6 +68,7 @@ class App(QWidget):
         self.output_path = None
         self.worker = None
         self.report = None
+        self.review_decisions = {}
         self.busy = False
         self._build_ui()
         self._load_library_stats()
@@ -339,6 +341,10 @@ class App(QWidget):
         self.details_btn.setObjectName("detailsButton")
         self.details_btn.setEnabled(False)
         self.details_btn.clicked.connect(self.toggle_details)
+        self.review_btn = QPushButton("مراجعة الغامضة")
+        self.review_btn.setEnabled(False)
+        self.review_btn.clicked.connect(self.open_review)
+        actions.addWidget(self.review_btn)
         actions.addWidget(self.open_btn)
         actions.addWidget(self.details_btn)
         actions.addStretch()
@@ -522,11 +528,13 @@ class App(QWidget):
         self.fill_btn.setText("جاري التعبئة…" if busy else "عبّي الملف")
         self.open_btn.setEnabled(not busy and self.output_path is not None)
         self.details_btn.setEnabled(not busy and self.report is not None)
+        self.review_btn.setEnabled(not busy and bool(self.report and self.report.get("ambiguous")))
         self.progress.setVisible(busy)
 
     def start_fill(self):
         if self.busy:
             return
+        self.review_decisions = {}
         target = self.path.text().strip()
         if not target:
             self.setStatus("اختار الملف الأول — بالسحب أو بزر الاختيار.", False)
@@ -581,6 +589,7 @@ class App(QWidget):
 
     def on_done(self, report):
         self.report = report
+        self.review_btn.setEnabled(bool(report.get("ambiguous")))
         self.output_path = report["output"]
         if not report.get("reference_path") and (SKILL_DIR / "library").is_dir():
             skipped = set(report.get("library_skipped_files", []))
@@ -596,7 +605,7 @@ class App(QWidget):
         self.details.setPlainText(fill_engine.render_report(report))
         self.details_btn.setText("التقرير الكامل")
         for tier, key in (("HIGH", "high"), ("MEDIUM", "medium"), ("AMBIGUOUS", "ambiguous"), ("NO_MATCH", "no_match")):
-            self.counts[tier].setText(str(report[key]))
+            self.counts[tier].setText(str(report[key] - (report.get("reviewed", 0) if key == "ambiguous" else 0)))
         self.result_count.setText(f"{report['rows']} صف تم فحصه")
         self.result_count.setToolTip(literal_tooltip(self.output_path))
         self.error_detail.hide()
@@ -613,6 +622,14 @@ class App(QWidget):
         self.setStatus(text, ok)
         if self.worker is None:
             self._set_busy(False)
+
+    def open_review(self):
+        if self.busy or not self.report:
+            return
+        dialog = ReviewDialog(self.report, self.review_decisions, self)
+        dialog.exec()
+        if dialog.result_report:
+            self.on_done(dialog.result_report)
 
     def toggle_details(self):
         showing = self.result_stack.currentWidget() is self.details

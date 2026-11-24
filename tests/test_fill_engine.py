@@ -73,6 +73,44 @@ class FillEngineSafetyTests(unittest.TestCase):
             wb.save(corrupted)
         return validate.validate(self.target, corrupted, self.index, results)
 
+    def test_manual_review_transfers_different_values_and_can_be_revoked(self):
+        report = self.run_fill()
+        row = next(r for r in report["results"] if r["tier"] == "AMBIGUOUS")
+        key = (row["sheet"], row["row"], row["element_id"])
+        session = report["_review_session"]
+        for i, candidate in enumerate(row["candidates"]):
+            session["index"]["families"][candidate["record_id"]]["values"]["Material"] = f"review-material-{i}"
+        for i, candidate in enumerate(row["candidates"]):
+            result = self.run_fill(review_session=session, decisions={key: candidate["record_id"]})
+            with closing(load_workbook(result["output"])) as workbook:
+                self.assertEqual(workbook[row["sheet"]][self.address("Material", row["row"])].value,
+                                 f"review-material-{i}")
+        result = self.run_fill(review_session=session, decisions={})
+        self.assertEqual(result["reviewed"], 0)
+        with closing(load_workbook(result["output"])) as workbook:
+            self.assertIsNone(workbook[row["sheet"]][self.address("Material", row["row"])].value)
+
+    def test_manual_review_selects_candidate_and_rejects_invalid_decisions(self):
+        report = self.run_fill()
+        row = next(r for r in report["results"] if r["tier"] == "AMBIGUOUS")
+        key = (row["sheet"], row["row"], row["element_id"])
+        session = report["_review_session"]
+        for candidate in row["candidates"]:
+            result = self.run_fill(review_session=session, decisions={key: candidate["record_id"]})
+            self.assertEqual(result["reviewed"], 1)
+            reviewed = next(r for r in result["results"] if r["row"] == row["row"])
+            self.assertEqual(reviewed["manual_record_id"], candidate["record_id"])
+            self.assertEqual(result["validation_errors"], [])
+            self.assertIn("_reviewed", result["output"])
+            self.assertTrue(fill_engine.preview_review(report, row, candidate["record_id"]))
+        with self.assertRaises(ValueError):
+            self.run_fill(review_session=session, decisions={key: "missing-record"})
+        with self.assertRaises(ValueError):
+            self.run_fill(review_session=session, decisions={("Missing", 999, ""): row["candidates"][0]["record_id"]})
+        self.set_cells(self.target, {"C3": "changed"})
+        with self.assertRaises(ValueError):
+            self.run_fill(review_session=session, decisions={key: row["candidates"][0]["record_id"]})
+
     def test_high_rows_are_filled_medium_is_reviewed_and_ambiguous_keeps_agreement(self):
         before = hashlib.sha256(self.target.read_bytes()).digest()
         report = self.run_fill()

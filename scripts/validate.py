@@ -20,6 +20,14 @@ LOCATION_ROLES = ("building_code", "zone", "room")
 
 def candidate_records(index, res):
     """Records the engine was allowed to copy from, recomputed independently."""
+    if res.get("manual_record_id") is not None:
+        scored = matchers.classify(res["family"], index["families"])
+        tier, _ = matchers.decide(scored)
+        allowed = {rid for rid, _ in matchers.ambiguous_candidates(scored)}
+        chosen = res["manual_record_id"]
+        if tier != "AMBIGUOUS" or chosen not in allowed:
+            return []
+        return [index["families"][chosen]]
     if res["tier"] == "HIGH":
         rec = index["families"].get(res.get("record_id") or "")
         return [rec] if rec else []
@@ -114,6 +122,8 @@ def validate(original_path, output_path, index, fill_results):
             if res["tier"] == "MEDIUM" and res["filled"]:
                 errors.append(f"{nws.title} row {row}: MEDIUM row was filled instead of reviewed")
             recs = candidate_records(index, res)
+            if res.get("manual_record_id") is not None and not recs:
+                errors.append(f"{nws.title} row {row}: invalid manual approval")
             if res["tier"] in ("HIGH", "AMBIGUOUS") and res["filled"]:
                 for h, written in res["filled"].items():
                     lib_header = source_headers.get(h)

@@ -30,6 +30,41 @@ import selftest
 
 
 class DesktopSafetyTests(unittest.TestCase):
+    def test_manual_review_dialog_applies_and_reopens_choices(self):
+        from ui.review import ReviewDialog, row_key
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            library = root / "reference.xlsx"
+            target = root / "target.xlsx"
+            selftest.build_library(library)
+            selftest.build_target(target)
+            report = fill_engine.run(target, reference_path=library)
+            decisions = {}
+            dialog = ReviewDialog(report, decisions)
+            dialog.resize(760, 540)
+            dialog.show()
+            self.qapp.processEvents()
+            self.assertGreater(dialog.table.topLevelItemCount(), 0)
+            dialog.candidates.setCurrentIndex(1)
+            self.assertGreater(dialog.preview.topLevelItemCount(), 0)
+            row = dialog.table.currentItem().data(0, Qt.ItemDataRole.UserRole)
+            dialog.approve_selected()
+            self.assertIn(row_key(row), decisions)
+            dialog.apply_review()
+            for _ in range(200):
+                QTest.qWait(20)
+                if dialog.worker is None:
+                    break
+            self.assertIsNone(dialog.worker)
+            self.assertIsNotNone(dialog.result_report)
+            self.assertEqual(dialog.result_report["validation_errors"], [])
+            reopened = ReviewDialog(dialog.result_report, decisions)
+            reopened.clear_selected()
+            self.assertFalse(decisions)
+            self.assertTrue(reopened.apply.isEnabled())
+            reopened.close()
+            dialog.close()
+
     @classmethod
     def setUpClass(cls):
         cls.qapp = QApplication.instance() or QApplication(sys.argv)

@@ -7,6 +7,10 @@ Builds an index for each run from the library folder or a selected workbook.
 Installations without a library folder can still use the precomputed index.
 """
 
+import tempfile
+import os
+import hashlib
+import copy
 import argparse
 import json
 import sys
@@ -137,16 +141,29 @@ def fill_sheet(ws, index, building, zone, room, report):
                     and wio.write_cell(ws, row, ama_elem_letter, own, skip_cells):
                 res["mirrored"][headers[ama_elem_letter]] = own
 
+        res["category"] = next((wio.get_cell(ws, row, l) for l, h in headers.items() if wio.column_role(h) == "category"), None)
         scored = matchers.classify(fam_val, index["families"])
         tier, chosen = matchers.decide(scored)
         res["tier"] = tier
         res["score"] = scored[0][1] if scored else 0.0
         candidates = matchers.ambiguous_candidates(scored) if tier == "AMBIGUOUS" else scored[:3]
         res["candidates"] = [
-            {"family": index["families"][rid]["family_and_type_raw"], "score": s}
+            {"family": index["families"][rid]["family_and_type_raw"], "score": s,
+             "record_id": rid, "source": index["families"][rid].get("source", {}),
+             "values": index["families"][rid].get("values", {})}
             for rid, s in candidates]
 
-        if tier == "HIGH":
+        decision_key = (ws.title, row, res["element_id"])
+        approved = report.get("_decisions", {}).get(decision_key)
+        if approved is not None:
+            if tier != "AMBIGUOUS" or approved not in {rid for rid, _ in candidates}:
+                raise ValueError("اختيار مراجعة غير صالح للصف " + str(row))
+            report["_used_decisions"].add(decision_key)
+            res["manual_record_id"] = approved
+            res["notes"].append("تمت المراجعة يدويًا")
+        if approved is not None:
+            records = [index["families"][approved]]
+        elif tier == "HIGH":
             records = [index["families"][chosen]]
             res["record_id"] = chosen
         elif tier == "AMBIGUOUS":
@@ -241,10 +258,16 @@ def fill_sheet(ws, index, building, zone, room, report):
 
 
 def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
-        index_path=None, reference_path=None):
+        index_path=None, reference_path=None, review_session=None, decisions=None):
     target_path = Path(target_path)
+    fingerprint = hashlib.sha256(target_path.read_bytes()).hexdigest()
     library_dir = Path(skill_dir) / "library"
-    if reference_path:
+    if review_session is not None:
+        if hashlib.sha256(target_path.read_bytes()).hexdigest() != review_session["fingerprint"]:
+            raise ValueError("الملف الأصلي اتغير. شغّل التعبئة من جديد.")
+        index = copy.deepcopy(review_session["index"])
+        building, zone, room = review_session["inputs"]
+    elif reference_path:
         reference_path = Path(reference_path)
         if not reference_path.is_file():
             raise FileNotFoundError("ملف المرجع المحدد غير موجود: " + str(reference_path))
@@ -273,12 +296,18 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
               "unmapped_columns": [], "sheets_skipped": [],
               "results": [], "validation_errors": []}
 
+    report["_decisions"] = decisions or {}
+    report["_used_decisions"] = set()
     wb = load_workbook(target_path)
     for ws in wb.worksheets:
         if ws.sheet_state != "visible":
             continue
         report["results"].extend(fill_sheet(ws, index, building, zone, room, report))
 
+    if report.pop("_used_decisions") != set(report.pop("_decisions")):
+        wb.close()
+        raise ValueError("قرارات المراجعة تحتوي على صفوف غير موجودة")
+    report["reviewed"] = sum("manual_record_id" in row for row in report["results"])
     for res in report["results"]:
         report["rows"] += 1
         key = {"HIGH": "high", "MEDIUM": "medium",
@@ -286,32 +315,97 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
         report[key] += 1
 
     out_path = target_path.with_name(target_path.stem + "_filled.xlsx")
+    if review_session is not None:
+        out_path = target_path.with_name(target_path.stem + "_reviewed.xlsx")
+        suffix = 2
+        while out_path.exists():
+            out_path = target_path.with_name(target_path.stem + f"_reviewed_{suffix}.xlsx")
+            suffix += 1
+    published_path = out_path
+    if review_session is not None:
+        handle, name = tempfile.mkstemp(prefix=".review-", suffix=".xlsx", dir=out_path.parent)
+        os.close(handle)
+        out_path = Path(name)
     try:
         wb.save(out_path)
     except PermissionError:
+        if review_session is not None:
+            wb.close()
+            out_path.unlink(missing_ok=True)
+            raise
         out_dir = target_path.parent / "outputs"
         out_dir.mkdir(exist_ok=True)
         out_path = out_dir / out_path.name
         wb.save(out_path)
     wb.close()
-    report["output"] = str(out_path)
+    report["output"] = str(published_path if review_session is not None else out_path)
 
     errors = validate_mod.validate(target_path, out_path, index, report["results"])
     report["validation_errors"] = errors
+    if review_session is not None and errors:
+        out_path.unlink(missing_ok=True)
+        raise ValueError("فشل التحقق من المراجعة: " + "\n".join(errors))
 
+    if hashlib.sha256(target_path.read_bytes()).hexdigest() != fingerprint:
+        if review_session is not None:
+            out_path.unlink(missing_ok=True)
+        raise ValueError("الملف الأصلي اتغير أثناء التعبئة. أعد التشغيل.")
     report_json = out_path.with_suffix(".report.json")
     report_json.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str),
                            encoding="utf-8")
     report_txt = out_path.with_suffix(".report.txt")
     report_txt.write_text(render_report(report), encoding="utf-8")
+    if review_session is not None:
+        destinations = [(report_json, published_path.with_suffix(".report.json")),
+                        (report_txt, published_path.with_suffix(".report.txt")),
+                        (out_path, published_path)]
+        moved = []
+        try:
+            for source, destination in destinations:
+                source.rename(destination)
+                moved.append(destination)
+        except Exception:
+            for path in moved:
+                path.unlink(missing_ok=True)
+            for source, _ in destinations:
+                source.unlink(missing_ok=True)
+            raise
+        report_json = published_path.with_suffix(".report.json")
+        report_txt = published_path.with_suffix(".report.txt")
     report["report_json"] = str(report_json)
     report["report_txt"] = str(report_txt)
+    report["_review_session"] = {"index": copy.deepcopy(index),
+                                 "fingerprint": fingerprint,
+                                 "inputs": (building, zone, room)}
     return report
+
+
+def preview_review(report, row, record_id):
+    session = report["_review_session"]
+    wb = load_workbook(report["target"])
+    try:
+        ws = wb[row["sheet"]]
+        headers = wio.read_headers(ws, wio.detect_header_row(ws))
+        before = {h: ws[f"{letter}{row['row']}"].value for letter, h in headers.items()}
+        trial = copy.deepcopy({k: v for k, v in report.items() if not k.startswith("_")})
+        trial["_decisions"] = {(row["sheet"], row["row"], row["element_id"]): record_id}
+        trial["_used_decisions"] = set()
+        results = fill_sheet(ws, session["index"], *session["inputs"], trial)
+        result = next(r for r in results if r["row"] == row["row"])
+        return [(h, before[h], ws[f"{letter}{row['row']}"].value,
+                 result.get("blank_fields", {}).get(h, "")) for letter, h in headers.items()]
+    finally:
+        wb.close()
 
 
 def render_report(report):
     lines = []
     lines.append("تقرير التعبئة")
+    lines.append(f"تمت مراجعتها يدويًا: {report.get('reviewed', 0)}")
+    for row in report["results"]:
+        if row.get("manual_record_id"):
+            selected = next(c for c in row["candidates"] if c["record_id"] == row["manual_record_id"])
+            lines.append(f"اعتماد يدوي — {row['sheet']} / {row['row']}: {selected['family']} — {selected['source']}")
     lines.append("=" * 50)
     lines.append(f"إجمالي الصفوف: {report['rows']}")
     lines.append(f"مطابقة مؤكدة: {report['high']}")

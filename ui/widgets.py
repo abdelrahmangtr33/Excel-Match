@@ -78,11 +78,14 @@ class MatchResults(QTreeWidget):
 
     def set_results(self, rows):
         self.clear()
-        by_tier = {tier: [] for tier in TIER_STYLE}
+        styles = dict(TIER_STYLE)
+        if any(r.get("manual_record_id") for r in rows):
+            styles["REVIEWED"] = ("تمت المراجعة يدويًا", "#23734C", "#E3F3E9")
+        by_tier = {tier: [] for tier in styles}
         for row in rows:
-            by_tier[row["tier"]].append(row)
+            by_tier["REVIEWED" if row.get("manual_record_id") else row["tier"]].append(row)
 
-        for tier, (caption, ink, paper) in TIER_STYLE.items():
+        for tier, (caption, ink, paper) in styles.items():
             matches = by_tier[tier]
             group = QTreeWidgetItem(self, [caption, "", "", str(len(matches))])
             for column in range(self.columnCount()):
@@ -102,7 +105,7 @@ class MatchResults(QTreeWidget):
                 headings.setTextAlignment(column, Qt.AlignmentFlag.AlignLeft if column == 2
                                           else Qt.AlignmentFlag.AlignCenter)
             for index, row in enumerate(matches):
-                fields = (str(row["row"]), row.get("element_id", ""), row["family"], f"{row['score']:.0f}")
+                fields = (str(row["row"]), row.get("element_id", ""), row["family"] + (" — تمت المراجعة يدويًا" if row.get("manual_record_id") else ""), f"{row['score']:.0f}")
                 item = QTreeWidgetItem(group, fields)
                 for column, value in enumerate(fields):
                     item.setToolTip(column, "<qt>" + escape(value) + "</qt>")
