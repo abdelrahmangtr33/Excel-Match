@@ -15,6 +15,8 @@
     "coupling", "union", "flange", "strainer", "pump", "fan", "coil",
     "filter", "silencer", "trap", "outlet", "inlet", "flex", "connector",
     "sleeve", "anchor", "clamp", "bracket", "pipe", "duct", "fitting", "tray",
+    "uv", "puddleflange", "flangeadaptor", "flangeadapter", "solenoidvalve",
+    "solenoidalvalve", "returnvalve",
   ]);
   const MATERIAL_LEXICON = new Set([
     "granite", "marble", "porcelain", "gunite", "plaster", "ceramic",
@@ -31,7 +33,6 @@
   const SIZE_PREFIX_RE = /\b(mm|cm|in|inch|dn)\d+(\.\d+)?\b/g;
   const DOTTED_CODE_RE = /\b[a-z0-9]+\.\d+\b/g;
   const BARE_NUMBER_RE = /^\d+(\.\d+)?$/;
-  const COPY_SUFFIX_RE = /\s*(\(\d+\)|\s\d+)\s*$/;
   const CAMEL_RE = /(?<=[a-z0-9])(?=[A-Z])/g;
 
   function normalize(text) {
@@ -39,7 +40,6 @@
     let s = String(text).normalize("NFKC");
     s = s.replace(CAMEL_RE, " ");
     s = s.toLowerCase().replace(/[–—]/g, "-").replace(/_/g, "-");
-    s = s.replace(COPY_SUFFIX_RE, "");
     return s.replace(/\s+/g, " ").trim();
   }
 
@@ -75,8 +75,13 @@
   }
 
   function pickComponent(tokens) {
-    const hits = tokens.map(canonical).filter(c => COMPONENT_LEXICON.has(c));
-    if (hits.length) return hits[hits.length - 1];
+    const words = tokens.map(token => canonical(token).replace(/\d+$/, ""));
+    for (let width = Math.min(3, words.length); width > 0; width--) {
+      for (let start = words.length - width; start >= 0; start--) {
+        const phrase = words.slice(start, start + width).join("");
+        if (COMPONENT_LEXICON.has(phrase)) return phrase;
+      }
+    }
     let longest = "";
     for (const tok of tokens) {
       const c = canonical(tok);
@@ -91,7 +96,14 @@
     const famCore = pickComponent(cleanTokens(fam));
     const cores = [];
     for (const c of [typCore, famCore]) if (c && !cores.includes(c)) cores.push(c);
-    return { core: typCore || famCore, cores, materials: [...materialKey(familyAndType)].sort() };
+    const genericNouns = ["valve", "flange"];
+    const preferFamily = COMPONENT_LEXICON.has(famCore) && COMPONENT_LEXICON.has(typCore)
+      && famCore !== typCore && !genericNouns.includes(famCore)
+      && genericNouns.some(noun => famCore.includes(noun) && typCore.includes(noun));
+    const specificCores = preferFamily ? [famCore] : cores.filter(core =>
+      !genericNouns.includes(core) || !cores.some(other =>
+        other !== core && other.includes(core) && COMPONENT_LEXICON.has(other)));
+    return { core: specificCores[0] || "", cores: specificCores, materials: [...materialKey(familyAndType)].sort() };
   }
 
   // rapidfuzz fuzz.ratio == 2*LCS/(len1+len2)*100
@@ -126,6 +138,10 @@
     const tMats = new Set(tInfo.materials);
     const rMats = new Set(record.materials || []);
     if (tMats.size && rMats.size && [...tMats].every(m => !rMats.has(m))) return 0.0;
+    const [tFamily] = splitFamilyType(targetValue);
+    const [rFamily] = splitFamilyType(record.family_and_type_raw || rNorm);
+    if (tFamily && rFamily && normalize(tFamily) === normalize(rFamily)) return 98.0;
+
     const tCores = tInfo.cores;
     const rCores = record.cores && record.cores.length ? record.cores : (record.core ? [record.core] : []);
     if (tCores.length && rCores.length && tCores.some(c => rCores.includes(c))) return 97.0;

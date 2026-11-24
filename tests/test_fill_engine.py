@@ -73,6 +73,64 @@ class FillEngineSafetyTests(unittest.TestCase):
             wb.save(corrupted)
         return validate.validate(self.target, corrupted, self.index, results)
 
+    def test_formula_like_reference_text_remains_plain_text(self):
+        value = "=1+2"
+        with closing(load_workbook(self.target)) as workbook:
+            self.assertTrue(wio.write_cell(workbook.active, 3, self.columns["Material"], value, set()))
+            workbook.save(self.target)
+        with closing(load_workbook(self.target)) as workbook:
+            cell = workbook.active[self.address("Material")]
+            self.assertEqual(cell.value, value)
+            self.assertEqual(cell.data_type, "s")
+
+    def test_validator_rejects_changed_formula_and_saved_tag(self):
+        formula = self.address("Material", 3)
+        tag = self.address("AMA_BIM_Tag", 4)
+        self.set_cells(self.target, {formula: "=1+2"})
+        result = self.run_fill()
+        errors = self.validate_corruption(result, {formula: 3, tag: "SPW-HS-WRONG"}, result["results"])
+        self.assertTrue(any("formula changed" in error for error in errors), errors)
+        self.assertTrue(any("generated tag differs" in error for error in errors), errors)
+
+    def test_review_save_failure_removes_partial_workbook_and_can_retry(self):
+        initial = self.run_fill()
+        session = initial["_review_session"]
+        original_save = Workbook.save
+
+        def fail_after_writing(wb, filename):
+            if Path(filename).name.startswith(".review-"):
+                Path(filename).write_bytes(b"partial")
+                raise OSError("disk full")
+            return original_save(wb, filename)
+
+        with patch.object(Workbook, "save", fail_after_writing):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                self.run_fill(review_session=session)
+        self.assertEqual(list(self.root.glob(".review-*")), [])
+        self.assertTrue(Path(self.run_fill(review_session=session)["output"]).is_file())
+
+    def test_macro_enabled_input_preserves_vba_in_normal_and_reviewed_exports(self):
+        from zipfile import ZipFile
+        macro_target = self.target.with_suffix(".xlsm")
+        # A synthetic VBA archive member tests preservation without executable code.
+        vba = b"synthetic VBA payload"
+        with ZipFile(self.target) as source, ZipFile(macro_target, "w") as target:
+            for member in source.namelist():
+                data = source.read(member)
+                if member == "[Content_Types].xml":
+                    data = data.replace(b"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+                                        b"application/vnd.ms-excel.sheet.macroEnabled.main+xml")
+                target.writestr(member, data)
+            target.writestr("xl/vbaProject.bin", vba)
+        initial = fill_engine.run(macro_target, index_path=self.index_path)
+        reviewed = fill_engine.run(macro_target, review_session=initial["_review_session"], previous_report=initial)
+        for report in (initial, reviewed):
+            path = Path(report["output"])
+            self.assertEqual(path.suffix, ".xlsm")
+            with ZipFile(path) as output:
+                self.assertEqual(output.read("xl/vbaProject.bin"), vba)
+            self.assertFalse(report["validation_errors"])
+
     def test_medium_review_records_added_removed_and_unchanged_cells(self):
         base = self.run_fill()
         row = next(r for r in base["results"] if r["tier"] == "MEDIUM")

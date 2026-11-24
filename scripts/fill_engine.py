@@ -298,7 +298,8 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
 
     report["_decisions"] = decisions or {}
     report["_used_decisions"] = set()
-    wb = load_workbook(target_path)
+    extension = ".xlsm" if target_path.suffix.lower() == ".xlsm" else ".xlsx"
+    wb = load_workbook(target_path, keep_vba=extension == ".xlsm")
     for ws in wb.worksheets:
         if ws.sheet_state != "visible":
             continue
@@ -314,30 +315,36 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
                "AMBIGUOUS": "ambiguous", "NO_MATCH": "no_match"}[res["tier"]]
         report[key] += 1
 
-    out_path = target_path.with_name(target_path.stem + "_filled.xlsx")
+    out_path = target_path.with_name(target_path.stem + "_filled" + extension)
     if review_session is not None:
-        out_path = target_path.with_name(target_path.stem + "_reviewed.xlsx")
+        out_path = target_path.with_name(target_path.stem + "_reviewed" + extension)
         suffix = 2
         while out_path.exists():
-            out_path = target_path.with_name(target_path.stem + f"_reviewed_{suffix}.xlsx")
+            out_path = target_path.with_name(target_path.stem + f"_reviewed_{suffix}" + extension)
             suffix += 1
     published_path = out_path
     if review_session is not None:
-        handle, name = tempfile.mkstemp(prefix=".review-", suffix=".xlsx", dir=out_path.parent)
+        handle, name = tempfile.mkstemp(prefix=".review-", suffix=extension, dir=out_path.parent)
         os.close(handle)
         out_path = Path(name)
     try:
-        wb.save(out_path)
-    except PermissionError:
+        try:
+            wb.save(out_path)
+        except PermissionError:
+            if review_session is not None:
+                raise
+            out_dir = target_path.parent / "outputs"
+            out_dir.mkdir(exist_ok=True)
+            out_path = out_dir / out_path.name
+            wb.save(out_path)
+    except Exception:
         if review_session is not None:
-            wb.close()
             out_path.unlink(missing_ok=True)
-            raise
-        out_dir = target_path.parent / "outputs"
-        out_dir.mkdir(exist_ok=True)
-        out_path = out_dir / out_path.name
-        wb.save(out_path)
-    wb.close()
+        raise
+    finally:
+        wb.close()
+        if wb.vba_archive is not None:
+            wb.vba_archive.close()
     report["output"] = str(published_path if review_session is not None else out_path)
 
     errors = validate_mod.validate(target_path, out_path, index, report["results"])

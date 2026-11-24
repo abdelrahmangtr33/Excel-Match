@@ -141,6 +141,9 @@ def write_cell(ws, row, col_letter, value, skip_cells):
     if cell.data_type == "f":
         return False
     cell.value = value
+    if cell.data_type == "f":
+        # Reference text beginning with "=" must stay text in the export.
+        cell.data_type = "s"
     return True
 
 

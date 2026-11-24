@@ -79,6 +79,8 @@ def validate(original_path, output_path, index, fill_results):
         project_const_letters = {l: h for l, h in mapping.items()
                                  if h in index.get("project_constants", {})
                                  and wio.column_role(nheaders[l]) not in ("building_code", "zone", "room")}
+        tag_letter = next((l for l, h in nheaders.items()
+                           if wio.column_role(h) == "ama_bim_tag"), None)
         asset_letter = next((l for l, h in nheaders.items()
                              if wio.column_role(h) == "ama_asset_code"), None)
         mirror_letter = next((l for l, h in nheaders.items()
@@ -92,11 +94,21 @@ def validate(original_path, output_path, index, fill_results):
             if res is None:
                 continue  # empty row, skipped by the engine as well
 
+            for letter in oheaders:
+                original = ows[f"{letter}{row}"]
+                if original.data_type == "f":
+                    saved = nws[original.coordinate]
+                    before, after = original.value, saved.value
+                    same_formula = before == after if isinstance(before, str) else (
+                        type(before) is type(after) and vars(before) == vars(after))
+                    if saved.data_type != "f" or not same_formula:
+                        errors.append(f"{nws.title} row {row}: formula changed at {original.coordinate}")
+
             # 1) identifiers unchanged vs the original file
             for letter in id_letters:
                 before = wio.get_cell(ows, row, letter) if letter in oheaders else None
                 after = wio.get_cell(nws, row, letter)
-                if str(before or "") != str(after or ""):
+                if before != after and not (before in (None, "") and after in (None, "")):
                     errors.append(f"{nws.title} row {row}: identifier {nheaders[letter]} changed")
 
             # 2) constants present on every row (building fields are excluded)
@@ -155,10 +167,13 @@ def validate(original_path, output_path, index, fill_results):
                         errors.append(f"{nws.title} row {row}: {nheaders[letter]} changed without library agreement")
                     continue
                 if role == "ama_asset_code":
-                    if str(expected).strip().upper() != "N/A":
-                        continue
-                    expected = "N/A"
-                if cell.value != expected:
+                    if str(expected).strip().upper() == "N/A":
+                        expected = "N/A"
+                    else:
+                        expected = wio.get_cell(ows, row, letter)
+                if cell.value != expected and not (
+                    cell.value in (None, "") and expected in (None, "")
+                ):
                     errors.append(f"{nws.title} row {row}: {nheaders[letter]} missing or wrong in saved output")
 
             # 4) NO_MATCH rows carry no family-specific data
@@ -169,6 +184,19 @@ def validate(original_path, output_path, index, fill_results):
             for h, val in res.get("generated", {}).items():
                 if not TAG_VALUE_RE.match(str(val)):
                     errors.append(f"{nws.title} row {row}: bad generated {h} {val!r}")
+
+            if tag_letter and ows[f"{tag_letter}{row}"].data_type != "f":
+                tag_header = nheaders[tag_letter]
+                expected_tag = res.get("generated", {}).get(tag_header)
+                original_tag = wio.get_cell(ows, row, tag_letter)
+                actual_tag = wio.get_cell(nws, row, tag_letter)
+                if expected_tag is not None:
+                    if actual_tag != expected_tag:
+                        errors.append(f"{nws.title} row {row}: generated tag differs from saved value")
+                elif actual_tag != original_tag and not (
+                    actual_tag in (None, "") and original_tag in (None, "")
+                ):
+                    errors.append(f"{nws.title} row {row}: tag changed without a generated value")
 
             # 6) no duplicated segment in AMA_AssetCode (e.g. X.100-X.100)
             if asset_letter:
