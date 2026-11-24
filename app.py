@@ -279,6 +279,8 @@ class App(QWidget):
                 card.setAccessibleName(f"مراجعة المطابقات — {caption}")
                 card.setToolTip(f"اضغط لمراجعة المطابقات — {caption}")
                 card.setCursor(Qt.CursorShape.PointingHandCursor)
+                metric.setContentsMargins(6, 4, 6, 4)
+                card.setMinimumHeight(62)
                 card.setLayout(metric)
                 number.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
