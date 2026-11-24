@@ -48,7 +48,7 @@ class FillWorker(QThread):
         target, building, zone, room, reference = self.args
         try:
             report = fill_engine.run(target, building=building, zone=zone, room=room,
-                                     skill_dir=SKILL_DIR, reference_path=reference)
+                                     skill_dir=SKILL_DIR, reference_path=reference, desktop_output=True)
         except (Exception, SystemExit) as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
             return
@@ -271,7 +271,23 @@ class App(QWidget):
             label = QLabel(caption)
             label.setObjectName("metricCaption")
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            metric.addWidget(number)
+            if tier == "HIGH":
+                total = QWidget()
+                total.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+                total_layout = QHBoxLayout(total)
+                total_layout.setContentsMargins(0, 0, 0, 0)
+                total_layout.setSpacing(SPACE["xxs"])
+                total_layout.addStretch()
+                total_layout.addWidget(number)
+                self.review_gain = QLabel()
+                self.review_gain.setObjectName("reviewGain")
+                self.review_gain.setToolTip("عناصر اتعبّت باعتماد يدوي")
+                self.review_gain.hide()
+                total_layout.addWidget(self.review_gain, 0, Qt.AlignmentFlag.AlignVCenter)
+                total_layout.addStretch()
+                metric.addWidget(total)
+            else:
+                metric.addWidget(number)
             metric.addWidget(label)
             if tier in ("MEDIUM", "AMBIGUOUS"):
                 card = QPushButton()
@@ -575,6 +591,7 @@ class App(QWidget):
         self.details_btn.setText("التقرير الكامل")
         for number in self.counts.values():
             number.setText("—")
+        self.review_gain.hide()
         self.result_count.setText("جاري المطابقة")
         self.empty_title.setText("بنطابق صفوف الملف")
         self.empty_hint.setText("التعبئة والتحقق شغالين على جهازك.\nالملفات الكبيرة ممكن تاخد دقيقة.")
@@ -605,6 +622,7 @@ class App(QWidget):
         self.result_count.setText("تعذّرت التعبئة")
         for number in self.counts.values():
             number.setText("—")
+        self.review_gain.hide()
         self.result_stack.setCurrentWidget(self.empty_page)
         self.setStatus(headline, False)
         self.status.setToolTip(literal_tooltip(message))
@@ -633,6 +651,10 @@ class App(QWidget):
                 reviewed[row["tier"]] += 1
         for tier, key in (("HIGH", "high"), ("MEDIUM", "medium"), ("AMBIGUOUS", "ambiguous"), ("NO_MATCH", "no_match")):
             self.counts[tier].setText(str(report[key] - reviewed.get(tier, 0)))
+        reviewed_total = sum(reviewed.values())
+        self.review_gain.setText(f"+{reviewed_total}")
+        self.review_gain.setAccessibleName(f"عناصر اتعبّت باعتماد يدوي: {reviewed_total}")
+        self.review_gain.setVisible(reviewed_total > 0 and not report["validation_errors"])
         self.result_count.setText(f"{report['rows']} صف تم فحصه")
         self.result_count.setToolTip(literal_tooltip(self.output_path))
         self.error_detail.hide()

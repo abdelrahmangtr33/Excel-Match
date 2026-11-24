@@ -109,6 +109,36 @@ class FillEngineSafetyTests(unittest.TestCase):
         self.assertEqual(list(self.root.glob(".review-*")), [])
         self.assertTrue(Path(self.run_fill(review_session=session)["output"]).is_file())
 
+    def test_desktop_review_updates_the_filled_workbook_after_a_locked_output(self):
+        blocked = self.target.with_name("target_filled.xlsx")
+        blocked.write_bytes(b"original destination is busy")
+        original_save = Workbook.save
+
+        def save_with_lock(workbook, filename):
+            if Path(filename) == blocked:
+                raise PermissionError("File in use")
+            return original_save(workbook, filename)
+
+        with patch.object(Workbook, "save", save_with_lock):
+            report = self.run_fill(desktop_output=True)
+        output = Path(report["output"])
+        self.assertEqual(output, self.root / "outputs" / blocked.name)
+        baseline = output.read_bytes()
+        row = next(r for r in report["results"] if r["tier"] == "MEDIUM")
+        decisions = {(row["sheet"], row["row"], row["element_id"]): row["candidates"][0]["record_id"]}
+        review = dict(desktop_output=True, review_session=report["_review_session"],
+                      previous_report=report, decisions=decisions)
+        with patch.object(Path, "replace", side_effect=PermissionError("File in use")):
+            with self.assertRaisesRegex(PermissionError, "اقفله في إكسيل"):
+                self.run_fill(**review)
+        self.assertEqual(output.read_bytes(), baseline)
+        self.assertEqual(list(output.parent.iterdir()), [output])
+        result = self.run_fill(**review)
+        self.assertEqual(Path(result["output"]), output)
+        self.assertTrue(result["changes"])
+        self.assertEqual(list(output.parent.iterdir()), [output])
+        self.assertEqual(blocked.read_bytes(), b"original destination is busy")
+
     def test_macro_enabled_input_preserves_vba_in_normal_and_reviewed_exports(self):
         from zipfile import ZipFile
         macro_target = self.target.with_suffix(".xlsm")

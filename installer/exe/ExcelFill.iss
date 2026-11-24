@@ -1,4 +1,4 @@
-#define AppVersion "1.10.1"
+#define AppVersion "1.10.5"
 
 [Setup]
 AppId=ExcelFillIndependentSetup

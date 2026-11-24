@@ -258,7 +258,8 @@ def fill_sheet(ws, index, building, zone, room, report, row_numbers=None):
 
 
 def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
-        index_path=None, reference_path=None, review_session=None, decisions=None, previous_report=None):
+        index_path=None, reference_path=None, review_session=None, decisions=None, previous_report=None,
+        *, desktop_output=False):
     target_path = Path(target_path)
     fingerprint = hashlib.sha256(target_path.read_bytes()).hexdigest()
     library_dir = Path(skill_dir) / "library"
@@ -299,6 +300,19 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
     report["_decisions"] = decisions or {}
     report["_used_decisions"] = set()
     extension = ".xlsm" if target_path.suffix.lower() == ".xlsm" else ".xlsx"
+    out_path = target_path.with_name(target_path.stem + "_filled" + extension)
+    if review_session is not None:
+        if desktop_output:
+            previous_path = Path(previous_report["output"]) if previous_report is not None else None
+            if previous_path not in (out_path, out_path.parent / "outputs" / out_path.name):
+                raise ValueError("ملف الناتج الحالي غير معروف. شغّل التعبئة من جديد.")
+            out_path = previous_path
+        else:
+            out_path = target_path.with_name(target_path.stem + "_reviewed" + extension)
+            suffix = 2
+            while out_path.exists():
+                out_path = target_path.with_name(target_path.stem + f"_reviewed_{suffix}" + extension)
+                suffix += 1
     wb = load_workbook(target_path, keep_vba=extension == ".xlsm")
     for ws in wb.worksheets:
         if ws.sheet_state != "visible":
@@ -315,13 +329,6 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
                "AMBIGUOUS": "ambiguous", "NO_MATCH": "no_match"}[res["tier"]]
         report[key] += 1
 
-    out_path = target_path.with_name(target_path.stem + "_filled" + extension)
-    if review_session is not None:
-        out_path = target_path.with_name(target_path.stem + "_reviewed" + extension)
-        suffix = 2
-        while out_path.exists():
-            out_path = target_path.with_name(target_path.stem + f"_reviewed_{suffix}" + extension)
-            suffix += 1
     published_path = out_path
     if review_session is not None:
         handle, name = tempfile.mkstemp(prefix=".review-", suffix=extension, dir=out_path.parent)
@@ -345,7 +352,8 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
         wb.close()
         if wb.vba_archive is not None:
             wb.vba_archive.close()
-    report["output"] = str(published_path if review_session is not None else out_path)
+    final_path = published_path if review_session is not None else out_path
+    report["output"] = str(final_path)
 
     errors = validate_mod.validate(target_path, out_path, index, report["results"])
     report["validation_errors"] = errors
@@ -357,23 +365,32 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
         if review_session is not None:
             out_path.unlink(missing_ok=True)
         raise ValueError("الملف الأصلي اتغير أثناء التعبئة. أعد التشغيل.")
-    report_json = out_path.with_suffix(".report.json")
-    report_txt = out_path.with_suffix(".report.txt")
+    report_suffixes = {} if desktop_output else {"report_json": ".report.json", "report_txt": ".report.txt"}
+    report_files = {key: out_path.with_suffix(suffix) for key, suffix in report_suffixes.items()}
     try:
         if previous_report is not None:
             report["changes"] = review_changes(previous_report, out_path, report["results"])
-        report_json.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str),
-                               encoding="utf-8")
-        report_txt.write_text(render_report(report), encoding="utf-8")
+        if report_files:
+            report_files["report_json"].write_text(
+                json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+            )
+            report_files["report_txt"].write_text(render_report(report), encoding="utf-8")
     except Exception:
         if review_session is not None:
-            for path in (out_path, report_json, report_txt):
+            for path in (out_path, *report_files.values()):
                 path.unlink(missing_ok=True)
         raise
-    if review_session is not None:
-        destinations = [(report_json, published_path.with_suffix(".report.json")),
-                        (report_txt, published_path.with_suffix(".report.txt")),
-                        (out_path, published_path)]
+    if review_session is not None and desktop_output:
+        try:
+            out_path.replace(final_path)
+        except PermissionError as exc:
+            raise PermissionError("اتعذّر تحديث ملف الناتج. اقفله في إكسيل وجرّب تطبيق التغييرات تاني.") from exc
+        finally:
+            out_path.unlink(missing_ok=True)
+    elif review_session is not None:
+        destinations = [(report_files[key], final_path.with_suffix(suffix))
+                        for key, suffix in report_suffixes.items()]
+        destinations.append((out_path, final_path))
         moved = []
         try:
             for source, destination in destinations:
@@ -385,10 +402,7 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
             for source, _ in destinations:
                 source.unlink(missing_ok=True)
             raise
-        report_json = published_path.with_suffix(".report.json")
-        report_txt = published_path.with_suffix(".report.txt")
-    report["report_json"] = str(report_json)
-    report["report_txt"] = str(report_txt)
+    report.update({key: str(final_path.with_suffix(suffix)) for key, suffix in report_suffixes.items()})
     report["_review_session"] = {"index": copy.deepcopy(index),
                                  "fingerprint": fingerprint,
                                  "inputs": (building, zone, room)}

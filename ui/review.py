@@ -22,7 +22,8 @@ class ReviewWorker(QThread):
         try:
             result = fill_engine.run(self.report['target'],
                 review_session=self.report['_review_session'], decisions=self.decisions,
-                reference_path=self.report.get('reference_path'), previous_report=self.report)
+                reference_path=self.report.get('reference_path'), previous_report=self.report,
+                desktop_output=True)
             self.done.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -53,6 +54,27 @@ class ReviewDialog(QDialog):
                 padding: 6px; border: 1px solid #D4E0DB; }
             QComboBox QAbstractItemView { background: white; color: #213C35;
                 selection-background-color: #D8EEE3; selection-color: #173C2D; }
+            QPushButton#approveType {
+                background: #E7F1EC; color: #153E30; border: 3px solid #718E80;
+                border-radius: 8px; padding: 8px 14px; font-weight: bold;
+            }
+            QPushButton#approveType:hover { background: #D8EBE1; }
+            QPushButton#approveType:focus { border-color: #376852; }
+            QPushButton#approveType[approved="true"] {
+                background: #DCF7E5; color: #15432D; border-color: #218447;
+            }
+            QPushButton#approveType[approved="true"]:hover { background: #C8F0D6; }
+            QPushButton#approveType[approved="true"]:focus { border-color: #146B38; }
+            QPushButton#applyReview {
+                background: #17663E; color: white; border: 2px solid #17663E;
+                border-radius: 8px; padding: 8px 16px; font-weight: bold;
+            }
+            QPushButton#applyReview:hover { background: #135635; }
+            QPushButton#applyReview:pressed { background: #103F29; }
+            QPushButton#applyReview:focus { border-color: #092D1C; }
+            QPushButton#approveType:disabled, QPushButton#applyReview:disabled {
+                background: #F0F3F1; color: #587166; border-color: #CDD9D3;
+            }
         """)
         layout = QVBoxLayout(self)
         self.search = QLineEdit()
@@ -93,6 +115,7 @@ class ReviewDialog(QDialog):
             self.preview.setColumnWidth(column, 135)
         details.addWidget(self.preview)
         self.approve = QPushButton('اعتماد النوع بالكامل')
+        self.approve.setObjectName('approveType')
         self.clear = QPushButton('إلغاء اعتماد النوع')
         selection = QHBoxLayout()
         selection.addWidget(self.approve)
@@ -102,6 +125,7 @@ class ReviewDialog(QDialog):
         panes.setSizes([390, 690])
         layout.addWidget(panes, 1)
         self.apply = QPushButton('تعبئة الاختيارات المعتمدة')
+        self.apply.setObjectName('applyReview')
         buttons = QHBoxLayout()
         buttons.addStretch()
         buttons.addWidget(self.apply)
@@ -182,6 +206,15 @@ class ReviewDialog(QDialog):
         self.preview.clear()
         candidate = self.candidates.currentData()
         rows = self.groups.get(self.current_group(), [])
+        approved = bool(candidate and rows) and all(
+            self.decisions.get(row_key(row)) == candidate['record_id'] for row in rows
+        )
+        if self.approve.property('approved') != approved:
+            self.approve.setProperty('approved', approved)
+            self.approve.setText('✓ تم اعتماد النوع بالكامل' if approved else 'اعتماد النوع بالكامل')
+            self.approve.style().unpolish(self.approve)
+            self.approve.style().polish(self.approve)
+            self.approve.update()
         self.approve.setEnabled(False)
         if not candidate or not rows:
             return

@@ -63,6 +63,8 @@ QLabel[metric="true"][tier="MEDIUM"] { color: #8A590A; }
 QLabel[metric="true"][tier="AMBIGUOUS"] { color: #A33E39; }
 QLabel[metric="true"][tier="NO_MATCH"] { color: #566B77; }
 QLabel#metricCaption { font-size: %(t_caption)spx; color: %(muted)s; }
+QLabel#reviewGain { color: #15623F; background: #DCF7E5; border-radius: 6px;
+                    padding: 2px 5px; font-size: %(t_caption)spx; font-weight: 700; }
 QLabel#resultCount { color: %(muted)s; font-size: %(t_caption)spx; }
 QLabel#emptyState { font-size: 20px; font-weight: 600; }
 QLabel#emptyHint { color: %(muted)s; font-size: %(t_body_small)spx; }
