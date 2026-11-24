@@ -30,6 +30,23 @@ import selftest
 
 
 class DesktopSafetyTests(unittest.TestCase):
+    def test_review_cards_open_their_tier_by_mouse_and_keyboard(self):
+        window = app_mod.App()
+        window.show()
+        self.qapp.processEvents()
+        try:
+            with patch.object(window, "open_review") as open_review:
+                window.review_cards["AMBIGUOUS"].setEnabled(True)
+                window.review_cards["MEDIUM"].setEnabled(True)
+                QTest.mouseMove(window.review_cards["AMBIGUOUS"])
+                QTest.mouseClick(window.review_cards["AMBIGUOUS"], Qt.MouseButton.LeftButton)
+                window.review_cards["MEDIUM"].setFocus()
+                QTest.keyClick(window.review_cards["MEDIUM"], Qt.Key.Key_Space)
+                self.assertEqual([call.args for call in open_review.call_args_list],
+                                 [("AMBIGUOUS",), ("MEDIUM",)])
+        finally:
+            window.close()
+
     def test_manual_review_dialog_applies_and_reopens_choices(self):
         from ui.review import ReviewDialog, row_key
         with tempfile.TemporaryDirectory() as directory:
@@ -47,7 +64,7 @@ class DesktopSafetyTests(unittest.TestCase):
             self.assertGreater(dialog.table.topLevelItemCount(), 0)
             dialog.candidates.setCurrentIndex(1)
             self.assertGreater(dialog.preview.topLevelItemCount(), 0)
-            row = dialog.table.currentItem().data(0, Qt.ItemDataRole.UserRole)
+            row = dialog.groups[dialog.current_group()][0]
             dialog.approve_selected()
             self.assertIn(row_key(row), decisions)
             dialog.apply_review()

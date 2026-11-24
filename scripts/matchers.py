@@ -219,6 +219,14 @@ def ambiguity_threshold(best_score):
     return max(MEDIUM_THRESHOLD, best_score - AMBIGUOUS_GAP)
 
 
+def review_candidates(scored, tier):
+    if tier == "AMBIGUOUS":
+        return ambiguous_candidates(scored)
+    if tier == "MEDIUM":
+        return [(rid, score) for rid, score in scored[:3] if score >= MEDIUM_THRESHOLD]
+    return []
+
+
 def ambiguous_candidates(scored):
     if not scored:
         return []

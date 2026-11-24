@@ -63,7 +63,7 @@ def _agreed_value(records, lib_header):
     return values[0] if values and all(value == values[0] for value in values) else None
 
 
-def fill_sheet(ws, index, building, zone, room, report):
+def fill_sheet(ws, index, building, zone, room, report, row_numbers=None):
     header_row = wio.detect_header_row(ws)
     if header_row is None:
         report["sheets_skipped"].append({"sheet": ws.title, "reason": "no header row found"})
@@ -101,7 +101,7 @@ def fill_sheet(ws, index, building, zone, room, report):
         if wio.column_role(header) not in ("guid", "element_id", "category", "family_and_type")}
 
     results = []
-    for row in wio.data_rows(ws, header_row):
+    for row in (wio.data_rows(ws, header_row) if row_numbers is None else row_numbers):
         fam_val = wio.get_cell(ws, row, fam_letter)
         if fam_val in (None, ""):
             continue
@@ -146,7 +146,7 @@ def fill_sheet(ws, index, building, zone, room, report):
         tier, chosen = matchers.decide(scored)
         res["tier"] = tier
         res["score"] = scored[0][1] if scored else 0.0
-        candidates = matchers.ambiguous_candidates(scored) if tier == "AMBIGUOUS" else scored[:3]
+        candidates = matchers.review_candidates(scored, tier) if tier in ("AMBIGUOUS", "MEDIUM") else scored[:3]
         res["candidates"] = [
             {"family": index["families"][rid]["family_and_type_raw"], "score": s,
              "record_id": rid, "source": index["families"][rid].get("source", {}),
@@ -156,7 +156,7 @@ def fill_sheet(ws, index, building, zone, room, report):
         decision_key = (ws.title, row, res["element_id"])
         approved = report.get("_decisions", {}).get(decision_key)
         if approved is not None:
-            if tier != "AMBIGUOUS" or approved not in {rid for rid, _ in candidates}:
+            if tier not in ("AMBIGUOUS", "MEDIUM") or approved not in {rid for rid, _ in candidates}:
                 raise ValueError("اختيار مراجعة غير صالح للصف " + str(row))
             report["_used_decisions"].add(decision_key)
             res["manual_record_id"] = approved
@@ -258,7 +258,7 @@ def fill_sheet(ws, index, building, zone, room, report):
 
 
 def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
-        index_path=None, reference_path=None, review_session=None, decisions=None):
+        index_path=None, reference_path=None, review_session=None, decisions=None, previous_report=None):
     target_path = Path(target_path)
     fingerprint = hashlib.sha256(target_path.read_bytes()).hexdigest()
     library_dir = Path(skill_dir) / "library"
@@ -351,10 +351,18 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
             out_path.unlink(missing_ok=True)
         raise ValueError("الملف الأصلي اتغير أثناء التعبئة. أعد التشغيل.")
     report_json = out_path.with_suffix(".report.json")
-    report_json.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str),
-                           encoding="utf-8")
     report_txt = out_path.with_suffix(".report.txt")
-    report_txt.write_text(render_report(report), encoding="utf-8")
+    try:
+        if previous_report is not None:
+            report["changes"] = review_changes(previous_report, out_path, report["results"])
+        report_json.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str),
+                               encoding="utf-8")
+        report_txt.write_text(render_report(report), encoding="utf-8")
+    except Exception:
+        if review_session is not None:
+            for path in (out_path, report_json, report_txt):
+                path.unlink(missing_ok=True)
+        raise
     if review_session is not None:
         destinations = [(report_json, published_path.with_suffix(".report.json")),
                         (report_txt, published_path.with_suffix(".report.txt")),
@@ -380,22 +388,74 @@ def run(target_path, building=None, zone=None, room=None, skill_dir=SKILL_DIR,
     return report
 
 
-def preview_review(report, row, record_id):
-    session = report["_review_session"]
-    wb = load_workbook(report["target"])
+def review_changes(previous, output, results):
+    previous_rows = {(r["sheet"], r["row"]): r for r in previous["results"]}
+    changes = []
+    before = load_workbook(previous["output"])
     try:
-        ws = wb[row["sheet"]]
-        headers = wio.read_headers(ws, wio.detect_header_row(ws))
-        before = {h: ws[f"{letter}{row['row']}"].value for letter, h in headers.items()}
-        trial = copy.deepcopy({k: v for k, v in report.items() if not k.startswith("_")})
-        trial["_decisions"] = {(row["sheet"], row["row"], row["element_id"]): record_id}
-        trial["_used_decisions"] = set()
-        results = fill_sheet(ws, session["index"], *session["inputs"], trial)
-        result = next(r for r in results if r["row"] == row["row"])
-        return [(h, before[h], ws[f"{letter}{row['row']}"].value,
-                 result.get("blank_fields", {}).get(h, "")) for letter, h in headers.items()]
+        after = load_workbook(output)
+        try:
+            headers_by_sheet = {}
+            for row in results:
+                sheet, number = row["sheet"], row["row"]
+                old = previous_rows.get((sheet, number), {})
+                old_id, new_id = old.get("manual_record_id"), row.get("manual_record_id")
+                if old_id == new_id:
+                    continue
+                ws = after[sheet]
+                if sheet not in headers_by_sheet:
+                    headers_by_sheet[sheet] = wio.read_headers(ws, wio.detect_header_row(ws))
+                selected = next(c for c in row["candidates"] if c["record_id"] == (new_id or old_id))
+                for letter, header in headers_by_sheet[sheet].items():
+                    prior = before[sheet][f"{letter}{number}"].value
+                    current = ws[f"{letter}{number}"].value
+                    if prior == current or (prior in (None, "") and current in (None, "")):
+                        continue
+                    kind = "added" if prior in (None, "") else "removed" if current in (None, "") else "changed"
+                    changes.append(dict(sheet=sheet, row=number, element_id=row["element_id"],
+                        family=row["family"], category=row.get("category"), field=header,
+                        before=prior, after=current, kind=kind,
+                        reference=selected["family"], source=selected["source"]))
+        finally:
+            after.close()
     finally:
-        wb.close()
+        before.close()
+    return changes
+
+
+def preview_review(report, row, record_id):
+    return preview_review_group(report, [row], record_id)[0][1]
+
+
+def preview_review_group(report, rows, record_id):
+    from contextlib import closing
+    session = report["_review_session"]
+    index = session["index"]
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["sheet"], []).append(row)
+    previews = []
+    with closing(load_workbook(report["target"])) as target, closing(load_workbook(report["output"])) as previous:
+        for sheet, group in groups.items():
+            ws = target[sheet]
+            headers = wio.read_headers(ws, wio.detect_header_row(ws))
+            mapping, _ = wio.map_columns(headers, list(index["columns"]))
+            trial = {key: [] for key in ("column_summary", "unmapped_columns", "sheets_skipped")}
+            trial["project_constants_applied"] = {}
+            trial["_used_decisions"] = set()
+            trial["_decisions"] = {(sheet, r["row"], r["element_id"]): record_id for r in group}
+            numbers = [r["row"] for r in group]
+            results = fill_sheet(ws, index, *session["inputs"], trial, numbers)
+            reference = index["families"][record_id]["values"]
+            for row in results:
+                cells = []
+                for letter, header in headers.items():
+                    address = f"{letter}{row['row']}"
+                    cells.append((header, previous[sheet][address].value, ws[address].value,
+                                  row.get("blank_fields", {}).get(header, ""),
+                                  reference.get(mapping.get(letter))))
+                previews.append((row, cells))
+    return previews
 
 
 def render_report(report):
@@ -406,11 +466,18 @@ def render_report(report):
         if row.get("manual_record_id"):
             selected = next(c for c in row["candidates"] if c["record_id"] == row["manual_record_id"])
             lines.append(f"اعتماد يدوي — {row['sheet']} / {row['row']}: {selected['family']} — {selected['source']}")
+    if "changes" in report:
+        lines.append(f"فرق الخلايا عن آخر ناتج: {len(report['changes'])}")
+        for change in report["changes"]:
+            lines.append(
+                f"{change['family']} | {change['sheet']} / {change['row']} / {change['element_id']} "
+                f"| {change['field']} | {change['before']!s} → {change['after']!s} "
+                f"| {change['reference']} | {change['source']}")
     lines.append("=" * 50)
     lines.append(f"إجمالي الصفوف: {report['rows']}")
     lines.append(f"مطابقة مؤكدة: {report['high']}")
-    lines.append(f"مطابقة متوسطة للمراجعة، دون نقل بيانات العائلة: {report['medium']}")
-    lines.append(f"مطابقة غامضة، نُقلت البيانات المتفق عليها فقط: {report['ambiguous']}")
+    lines.append(f"إجمالي المطابقات المتوسطة: {report['medium']}")
+    lines.append(f"إجمالي المطابقات الغامضة: {report['ambiguous']}")
     lines.append(f"بلا مطابقة موثوقة، دون نقل بيانات العائلة: {report['no_match']}")
     lines.append("\nمصادر البيانات المستخدمة:")
     lines.extend(report["library_sources"])
@@ -450,14 +517,14 @@ def render_report(report):
         lines.append("ثوابت المشروع المنقولة من الفهرس المعتمد (اتطبقت على كل الصفوف):")
         for h, v in applied.items():
             lines.append(f"  {h} = {v}")
-    medium_rows = [r for r in report["results"] if r["tier"] == "MEDIUM"]
+    medium_rows = [r for r in report["results"] if r["tier"] == "MEDIUM" and not r.get("manual_record_id")]
     if medium_rows:
         lines.append("")
         lines.append("صفوف متوسطة لم تُنقل إليها بيانات العائلة — راجعها:")
         for r in medium_rows:
             lines.append(f"  {r['sheet']} صف {r['row']}: {r['family']} "
                          f"(درجة {r['score']})")
-    amb_rows = [r for r in report["results"] if r["tier"] == "AMBIGUOUS"]
+    amb_rows = [r for r in report["results"] if r["tier"] == "AMBIGUOUS" and not r.get("manual_record_id")]
     if amb_rows:
         lines.append("")
         lines.append("صفوف غامضة — محتاجة قرارك:")

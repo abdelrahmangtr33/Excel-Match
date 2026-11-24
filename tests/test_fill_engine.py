@@ -73,6 +73,23 @@ class FillEngineSafetyTests(unittest.TestCase):
             wb.save(corrupted)
         return validate.validate(self.target, corrupted, self.index, results)
 
+    def test_medium_review_records_added_removed_and_unchanged_cells(self):
+        base = self.run_fill()
+        row = next(r for r in base["results"] if r["tier"] == "MEDIUM")
+        key = (row["sheet"], row["row"], row["element_id"])
+        decisions = {key: row["candidates"][0]["record_id"]}
+        session = base["_review_session"]
+        result = self.run_fill(review_session=session, decisions=decisions, previous_report=base)
+        self.assertTrue(result["changes"])
+        self.assertEqual({c["row"] for c in result["changes"]}, {row["row"]})
+        self.assertTrue(any(c["kind"] == "added" for c in result["changes"]))
+        repeat = self.run_fill(review_session=session, decisions=decisions, previous_report=result)
+        self.assertEqual(repeat["changes"], [])
+        reset = self.run_fill(review_session=session, decisions={}, previous_report=result)
+        self.assertTrue(any(c["kind"] == "removed" for c in reset["changes"]))
+        with closing(load_workbook(reset["output"])) as wb:
+            self.assertIsNone(wb[row["sheet"]][self.address("Material", row["row"])].value)
+
     def test_manual_review_transfers_different_values_and_can_be_revoked(self):
         report = self.run_fill()
         row = next(r for r in report["results"] if r["tier"] == "AMBIGUOUS")
