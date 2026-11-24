@@ -280,14 +280,13 @@ class App(QWidget):
                 card.setToolTip(f"اضغط لمراجعة المطابقات — {caption}")
                 card.setCursor(Qt.CursorShape.PointingHandCursor)
                 metric.setContentsMargins(6, 4, 6, 4)
-                card.setMinimumHeight(62)
                 card.setLayout(metric)
                 number.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 card.clicked.connect(lambda checked=False, match_tier=tier: self.open_review(match_tier))
                 card.setEnabled(False)
                 card.setStyleSheet("""
-                    QPushButton#reviewMetric { padding: 0; border: 1px solid transparent;
+                    QPushButton#reviewMetric { min-height: 58px; padding: 0; border: 1px solid transparent;
                         border-radius: 8px; background: transparent; }
                     QPushButton#reviewMetric:hover, QPushButton#reviewMetric:focus {
                         background: #FCEBE9; border-color: #D7928C; }
