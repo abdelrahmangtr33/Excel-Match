@@ -2,13 +2,13 @@
 
 تطبيق ويندوز لمطابقة وتعبئة جداول إكسيل المصدّرة من ريفيت. اختار الجدول اللي محتاج يتعبّى، والتطبيق يطابق صفوفه مع الجداول المرجعية ويحفظ نسخة إكسيل. تقدر تراجع النتائج والتقرير من جوّه التطبيق.
 
-**[تنزيل مثبّت ويندوز 1.10.5](https://github.com/abdelrahmangtr33/excel-match-v1/releases/download/v1.10.5/ExcelFill-Setup-v1.10.5.exe)** · [صفحة الإصدار](https://github.com/abdelrahmangtr33/excel-match-v1/releases/tag/v1.10.5) · [تنزيل المكتبة المرجعية](https://github.com/abdelrahmangtr33/excel-match-v1/releases/download/v1.8.1/ExcelFill-Library-v1.8.1.zip)
+**[تنزيل مثبّت ويندوز 1.10.6](https://github.com/abdelrahmangtr33/Excel-Match/releases/download/v1.10.6/ExcelFill-Setup-v1.10.6.exe)** · [صفحة الإصدار](https://github.com/abdelrahmangtr33/Excel-Match/releases/tag/v1.10.6) · [تنزيل المكتبة المرجعية](https://github.com/abdelrahmangtr33/excel-match-v1/releases/download/v1.8.1/ExcelFill-Library-v1.8.1.zip)
 
 المستودع خاص. سجّل الدخول بحساب جيت هب عنده صلاحية الوصول عشان تقدر تنزّل المثبّت أو المكتبة.
 
 ## التثبيت
 
-1. شغّل ملف `ExcelFill-Setup-v1.10.5.exe` على ويندوز 64 بت واتبع خطوات التثبيت.
+1. شغّل ملف `ExcelFill-Setup-v1.10.6.exe` على ويندوز 64 بت واتبع خطوات التثبيت.
 2. افتح `Excel Fill` من قائمة ابدأ. لو بتحدّث نسخة موجودة، المثبّت بيستخدم نفس مجلد التثبيت وبيحتفظ بملفات المراجع والفهرس المحلي.
 
 ## التعبئة والمراجعة
