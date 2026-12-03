@@ -1,0 +1,72 @@
+name: Fix reading order in v1.10.6 notes
+on:
+  push:
+    branches: [publish/rtl-notes-v1.10.6]
+    paths: [.github/workflows/fix-rtl-notes-v1.10.6.yml]
+permissions:
+  contents: write
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Edit release title and notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($release.id -ne 467509612 -or $release.tag_name -ne 'v1.10.6') { throw 'The latest release changed' }
+          $oldNotes = @'
+          ## تثبيت التحديث
+
+          لو Excel Match مفتوح، اقفله الأول. نزّل `ExcelFill-Setup-v1.10.6.exe` من الملفات المرفقة وشغّله على ويندوز 64 بت. لو عندك نسخة أقدم، المثبّت هيحدّثها في نفس المجلد ويحتفظ بالمراجع والفهرس المحلي.
+
+          ## إيه اللي اتغيّر؟
+
+          - هتشوف اسم Excel Match وأيقونته في عنوان النافذة.
+          - سيب الماوس لحظة على «المكتبة» عشان تظهر تفاصيلها.
+          - نص «خيارات المرجع» بقى على يمين الزر، والمكان اللي بتسحب له ملف إكسيل بقى بإطار متصل.
+          - التوقيع `By Abdo © 2026` بقى بحجم 10 بكسل.
+
+          لو عايز تتأكد من سلامة ملف التنزيل، قارن بصمته بالقيمة الموجودة في `SHA256SUMS.txt`.
+          '@
+          $newNotes = @'
+          ## تثبيت التحديث
+
+          اقفل التطبيق لو مفتوح، ونزّل المثبّت ده وشغّله على ويندوز 64 بت.
+
+          [ExcelFill-Setup-v1.10.6.exe](https://github.com/abdelrahmangtr33/Excel-Match/releases/download/v1.10.6/ExcelFill-Setup-v1.10.6.exe)
+
+          لو عندك نسخة أقدم، المثبّت هيحدّثها في نفس المجلد ويحتفظ بالمراجع والفهرس المحلي.
+
+          ## إيه اللي اتغيّر؟
+
+          هتشوف أيقونة التطبيق جنب اسمه في عنوان النافذة.
+
+          **Excel Match**
+
+          - سيب الماوس لحظة على «المكتبة» عشان تظهر تفاصيلها.
+          - نص «خيارات المرجع» بقى على يمين الزر.
+          - مكان إسقاط ملف إكسيل بقى بإطار متصل.
+
+          التوقيع أسفل النافذة بقى بحجم 10 بكسل.
+
+          `By Abdo © 2026`
+
+          ## التحقق من التنزيل
+
+          لو عايز تتأكد من سلامة المثبّت، قارن بصمته بالقيمة الموجودة في الملف ده.
+
+          [SHA256SUMS.txt](https://github.com/abdelrahmangtr33/Excel-Match/releases/download/v1.10.6/SHA256SUMS.txt)
+          '@
+          $title = 'تحديث واجهة ويندوز'
+          $body = $release.body.Replace([string][char]13, '').TrimEnd()
+          if ($release.name -ceq $title -and $body -ceq $newNotes.TrimEnd()) { exit 0 }
+          if ($release.name -cne 'Excel Match v1.10.6 | تحديث واجهة ويندوز' -or $body -cne $oldNotes.TrimEnd()) { throw 'Release notes changed since review' }
+          $path = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          Set-Content -LiteralPath $path -Value $newNotes -Encoding utf8
+          gh release edit 'v1.10.6' --repo $env:GITHUB_REPOSITORY --verify-tag --title $title --notes-file $path
+          exit $LASTEXITCODE
