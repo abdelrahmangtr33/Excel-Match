@@ -27,8 +27,9 @@ from ui.styles import build_stylesheet
 from ui.theme import SPACE, TIER_STYLE
 from ui.widgets import SchedulePreview, MatchResults
 from ui.review import ReviewDialog, show_changes
+from ui.library import LibraryStatus
 
-ICON_PATH = SKILL_DIR / "app_icon.ico"
+ICON_PATH = Path(getattr(sys, '_MEIPASS', SKILL_DIR)) / "app_icon.ico"
 STYLE = build_stylesheet()
 TITLE = "مطابقة وتعبئة الجداول"
 
@@ -59,7 +60,7 @@ class App(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("appRoot")
-        self.setWindowTitle(TITLE)
+        self.setWindowTitle('Excel Match')
         if ICON_PATH.exists():
             self.setWindowIcon(QIcon(str(ICON_PATH)))
         self.resize(1180, 780)
@@ -88,8 +89,9 @@ class App(QWidget):
         title.setObjectName("title")
         header.addWidget(title)
         header.addStretch()
-        self.library_state = QLabel("المكتبة")
-        self.library_state.setObjectName("libraryState")
+        self.library_state = LibraryStatus(self)
+        self.chips = self.library_state.chips
+        self.library_tag = self.library_state.source
         self.library_browse = QPushButton("فتح فولدر المراجع")
         self.library_browse.setObjectName("libraryBrowse")
         self.library_browse.setToolTip("حط جداول الإكسيل الممتلئة هنا. التطبيق هيقرأها وقت كل تعبئة.")
@@ -392,27 +394,16 @@ class App(QWidget):
 
         footer = QHBoxLayout()
         footer.setSpacing(SPACE["sm"])
-        self.chips = {}
-        for caption in ("عائلات", "ثوابت", "أنماط تاج"):
-            value = QLabel("—")
-            value.setObjectName("chipValue")
-            label = QLabel(caption)
-            label.setObjectName("chipKey")
-            footer.addWidget(value)
-            footer.addWidget(label)
-            footer.addSpacing(SPACE["sm"])
-            self.chips[caption] = value
         footer.addStretch()
-        self.library_tag = QLabel("المكتبة: —")
-        self.library_tag.setObjectName("footer")
-        self.library_tag.setTextFormat(Qt.TextFormat.PlainText)
-        self.library_tag.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        footer.addWidget(self.library_tag, 1)
+        credit = QLabel('By Abdo © 2026')
+        credit.setObjectName('creatorCredit')
+        credit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        footer.addWidget(credit)
         root.addLayout(footer)
         for button in (self.browse, self.reference_browse, self.library_browse,
                        self.fill_btn, self.open_btn, self.details_btn):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-        controls = (self.library_browse, self.browse, self.path, self.reference_toggle,
+        controls = (self.library_state, self.library_browse, self.browse, self.path, self.reference_toggle,
                     self.reference_browse, self.reference, self.clear_reference,
                     self.building, self.zone, self.room, self.fill_btn, self.results,
                     self.open_btn, self.details_btn)
@@ -420,12 +411,14 @@ class App(QWidget):
             self.setTabOrder(first, second)
 
     def _load_library_stats(self):
+        self.library_tag.setText('المكتبة: —')
+        self.library_tag.setToolTip('')
+        for value in self.chips.values():
+            value.setText('—')
         folder = SKILL_DIR / "library"
         if folder.is_dir():
             names = [path.name for path in reference_files(folder)]
             self._show_folder_sources(names)
-            for value in self.chips.values():
-                value.setText("—")
             return
         index_path = SKILL_DIR / "index" / "library_index.json"
         if not index_path.exists():
@@ -457,7 +450,7 @@ class App(QWidget):
 
     def _show_folder_sources(self, names):
         self._set_library_source("فولدر المراجع" if names else "فولدر المراجع فاضي",
-                                 f"فولدر المراجع · {len(names)}" if names else None, bad=not names,
+                                 f"المكتبة · {len(names)}" if names else None, bad=not names,
                                  show_source=not self.reference.text().strip())
         sources = ", ".join(names)
         self.library_tag.setText("المكتبة: " + (sources or "—"))
@@ -518,7 +511,7 @@ class App(QWidget):
         self.clear_reference.setVisible(bool(path))
         self.reference.setToolTip(literal_tooltip(path) if path else "")
         if path:
-            self.source_status.setText("مرجع واحد")
+            self._set_library_source('مرجع واحد', headline='المكتبة · 1')
             self.library_tag.setText("المرجع: " + Path(path).name)
             self.library_tag.setToolTip(literal_tooltip(path))
             for value in self.chips.values():
@@ -593,8 +586,11 @@ class App(QWidget):
             number.setText("—")
         self.review_gain.hide()
         self.result_count.setText("جاري المطابقة")
-        self.empty_title.setText("بنطابق صفوف الملف")
-        self.empty_hint.setText("التعبئة والتحقق شغالين على جهازك.\nالملفات الكبيرة ممكن تاخد دقيقة.")
+        self.empty_title.setText("شغال اهو على الجدول اهدى انت بس 😉")
+        self.empty_title.setProperty('busy', True)
+        self.empty_title.style().unpolish(self.empty_title)
+        self.empty_title.style().polish(self.empty_title)
+        self.empty_hint.setText("صلّي على النبي")
         self.result_stack.setCurrentWidget(self.empty_page)
         self._set_busy(True)
         self.setStatus("جاري التعبئة والتحقق…", "busy")
@@ -614,6 +610,9 @@ class App(QWidget):
         worker.deleteLater()
 
     def on_failed(self, message):
+        self.empty_title.setProperty('busy', False)
+        self.empty_title.style().unpolish(self.empty_title)
+        self.empty_title.style().polish(self.empty_title)
         headline, hint = friendly_error(message)
         self.empty_title.setText("التعبئة ما اكتملتش")
         self.empty_hint.setText(hint)
@@ -630,15 +629,18 @@ class App(QWidget):
             self._set_busy(False)
 
     def on_done(self, report):
+        self.empty_title.setProperty('busy', False)
+        self.empty_title.style().unpolish(self.empty_title)
+        self.empty_title.style().polish(self.empty_title)
         self.report = report
         self.output_path = report["output"]
         if not report.get("reference_path") and (SKILL_DIR / "library").is_dir():
             skipped = set(report.get("library_skipped_files", []))
             self._show_folder_sources([name for name in report["library_sources"] if name not in skipped])
-            stats = report["library_stats"]
-            for caption, key in (("عائلات", "families"), ("ثوابت", "constants"),
-                                 ("أنماط تاج", "tag_patterns")):
-                self.chips[caption].setText(str(stats[key]))
+        stats = report['library_stats']
+        for caption, key in (("عائلات", "families"), ("ثوابت", "constants"),
+                             ("أنماط تاج", "tag_patterns")):
+            self.chips[caption].setText(str(stats[key]))
         if report["rows"]:
             self.results.set_results(report["results"])
         else:
