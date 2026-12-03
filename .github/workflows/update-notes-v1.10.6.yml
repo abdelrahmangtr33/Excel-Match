@@ -1,0 +1,53 @@
+name: Update release notes for v1.10.6
+on:
+  push:
+    branches: [publish/notes-v1.10.6]
+    paths: [.github/workflows/update-notes-v1.10.6.yml]
+permissions:
+  contents: write
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Edit the published release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($release.id -ne 467509612 -or $release.tag_name -ne 'v1.10.6') { throw 'The latest release changed' }
+          $priorNotes = @'
+          نزّل `ExcelFill-Setup-v1.10.6.exe` وشغّله على ويندوز 64 بت. اقفل التطبيق قبل التحديث. المثبّت بيستخدم نفس مجلد التثبيت وبيحتفظ بالمراجع والفهرس المحلي.
+
+          - اسم التطبيق في النافذة **Excel Match** مع أيقونته.
+          - تفاصيل المكتبة بتظهر بعد الوقوف بالماوس عليها.
+          - نص «خيارات المرجع» يبدأ من يمين الزر، وإطار إسقاط الملف متصل.
+          - التوقيع **By Abdo © 2026** بحجم 10 بكسل.
+
+          ملف `SHA256SUMS.txt` متاح للتحقق من المثبّت.
+          '@
+          $newNotes = @'
+          ## تثبيت التحديث
+
+          لو Excel Match مفتوح، اقفله الأول. نزّل `ExcelFill-Setup-v1.10.6.exe` من الملفات المرفقة وشغّله على ويندوز 64 بت. لو عندك نسخة أقدم، المثبّت هيحدّثها في نفس المجلد ويحتفظ بالمراجع والفهرس المحلي.
+
+          ## إيه اللي اتغيّر؟
+
+          - هتشوف اسم Excel Match وأيقونته في عنوان النافذة.
+          - سيب الماوس لحظة على «المكتبة» عشان تظهر تفاصيلها.
+          - نص «خيارات المرجع» بقى على يمين الزر، والمكان اللي بتسحب له ملف إكسيل بقى بإطار متصل.
+          - التوقيع `By Abdo © 2026` بقى بحجم 10 بكسل.
+
+          لو عايز تتأكد من سلامة ملف التنزيل، قارن بصمته بالقيمة الموجودة في `SHA256SUMS.txt`.
+          '@
+          $newTitle = 'Excel Match v1.10.6 | تحديث واجهة ويندوز'
+          if ($release.name -ceq $newTitle -and $release.body.TrimEnd() -ceq $newNotes.TrimEnd()) { exit 0 }
+          $currentText = $release.body.Replace([string][char]13, '').TrimEnd()
+          if ($release.name -cne 'v1.10.6 | تحسينات واجهة Excel Match' -or $currentText -cne $priorNotes.TrimEnd()) { throw 'Release notes changed since review' }
+          $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          Set-Content -LiteralPath $notesPath -Value $newNotes -Encoding utf8
+          gh release edit 'v1.10.6' --repo $env:GITHUB_REPOSITORY --verify-tag --title $newTitle --notes-file $notesPath
+          exit $LASTEXITCODE
