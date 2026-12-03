@@ -67,6 +67,7 @@ QLabel#reviewGain { color: #15623F; background: #DCF7E5; border-radius: 6px;
                     padding: 2px 5px; font-size: %(t_caption)spx; font-weight: 700; }
 QLabel#resultCount { color: %(muted)s; font-size: %(t_caption)spx; }
 QLabel#emptyState { font-size: 20px; font-weight: 600; }
+QLabel#emptyState[busy="true"] { font-size: 17px; }
 QLabel#emptyHint { color: %(muted)s; font-size: %(t_body_small)spx; }
 QLabel#errorDetail { color: %(muted)s; font-family: %(mono)s; font-size: 10px; }
 QLabel#outputPath { color: %(muted)s; font-family: %(mono)s; font-size: %(t_hint)spx;
@@ -91,6 +92,11 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
 QLabel#footer, QLabel#chipKey { color: %(muted)s; font-size: %(t_hint)spx; }
 QLabel#chipValue { font-size: %(t_caption)spx; font-weight: 700; }
+QLabel#creatorCredit { color: #80560D; font-family: "Segoe UI Variable Text", "Segoe UI";
+                       font-size: 14px; font-weight: 600; }
+QFrame#libraryDetails { background: %(paper)s; border: 1px solid #C8DCD7; border-radius: 7px; }
+QLabel#libraryDetailsTitle { color: #175343; font-size: 12px; font-weight: 600; }
+QLabel#libraryDetailsSource { color: #496466; font-size: 11px; }
 QToolTip { background: %(ink)s; color: white; border: none; padding: 6px; }
 """
 

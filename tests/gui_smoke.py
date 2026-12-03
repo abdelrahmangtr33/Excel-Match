@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
-from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QTextDocument
+from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QEnterEvent, QTextDocument
 from PyQt6.QtTest import QSignalSpy, QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QProgressBar, QPushButton
 
@@ -30,6 +30,39 @@ import selftest
 
 
 class DesktopSafetyTests(unittest.TestCase):
+    def test_approved_branding_and_library_details(self):
+        window = self.window
+        self.assertEqual(window.windowTitle(), 'Excel Match')
+        self.assertFalse(window.windowIcon().isNull())
+        self.assertEqual(self.widget('title').text(), 'مطابقة وتعبئة الجداول')
+        self.assertEqual(self.widget('creatorCredit').text(), 'by Abdo © 2026')
+        self.assertEqual(self.widget('creatorCredit').layoutDirection(), Qt.LayoutDirection.LeftToRight)
+        self.assertIs(window.library_tag.parentWidget(), window.library_state.details)
+        window.on_done(deepcopy(self.report))
+        for caption, key in (('عائلات', 'families'), ('ثوابت', 'constants'), ('أنماط تاج', 'tag_patterns')):
+            self.assertEqual(window.chips[caption].text(), str(self.report['library_stats'][key]))
+
+    def test_library_details_hover_delay_and_pointer_transfer(self):
+        status = self.window.library_state
+        self.assertFalse(status.details.isVisible())
+        self.qapp.sendEvent(status, QEnterEvent(QPointF(), QPointF(), QPointF()))
+        QTest.qWait(180)
+        self.assertFalse(status.details.isVisible())
+        QTest.qWait(420)
+        self.assertTrue(status.details.isVisible())
+        self.qapp.sendEvent(status, QEvent(QEvent.Type.Leave))
+        self.qapp.sendEvent(status.details, QEnterEvent(QPointF(), QPointF(), QPointF()))
+        QTest.qWait(220)
+        self.assertTrue(status.details.isVisible())
+        self.qapp.sendEvent(status.details, QEvent(QEvent.Type.Leave))
+        QTest.qWait(220)
+        self.assertFalse(status.details.isVisible())
+        self.qapp.sendEvent(status, QEnterEvent(QPointF(), QPointF(), QPointF()))
+        QTest.qWait(80)
+        self.qapp.sendEvent(status, QEvent(QEvent.Type.Leave))
+        QTest.qWait(600)
+        self.assertFalse(status.details.isVisible())
+
     def test_review_cards_open_their_tier_by_mouse_and_keyboard(self):
         window = app_mod.App()
         window.show()
@@ -387,6 +420,8 @@ class DesktopSafetyTests(unittest.TestCase):
             worker = self.window.worker
             try:
                 self.assertTrue(entered.wait(2))
+                self.assertEqual(self.window.empty_title.text(), 'شغال اهو على الجدول اهدى انت بس 😉')
+                self.assertEqual(self.window.empty_hint.text(), 'صلّي على النبي')
                 for control in (self.window.path, self.window.reference, self.window.reference_browse,
                                 self.window.building, self.window.zone,
                                 self.window.room, self.window.open_btn, self.window.details_btn,

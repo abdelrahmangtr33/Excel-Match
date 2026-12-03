@@ -16,7 +16,7 @@ try {
     $env:Path = "$(Split-Path $pythonExe);$env:SystemRoot\System32;$env:SystemRoot"
     $env:PYINSTALLER_CONFIG_DIR = Join-Path $repo 'build\pyinstaller-cache'
     $icon = Join-Path $repo 'app_icon.ico'
-    & $pythonExe -m PyInstaller --clean --noconfirm --onefile --windowed --name ExcelFill --paths scripts --icon $icon --workpath build\pyinstaller --distpath build\excel-fill --specpath build app.py
+    & $pythonExe -m PyInstaller --clean --noconfirm --onefile --windowed --name ExcelFill --paths scripts --icon $icon --add-data "$icon;." --workpath build\pyinstaller --distpath build\excel-fill --specpath build app.py
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build ExcelFill.exe.' }
     & $compilerExe (Join-Path $PSScriptRoot 'ExcelFill.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Failed to compile the installer.' }
