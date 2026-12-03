@@ -20,7 +20,7 @@ QLabel#optional { color: %(muted)s; background: %(slate)s;
 QFrame#setupPanel, QFrame#resultsPanel { background: %(paper)s;
     border: 1px solid %(line)s; border-radius: %(r_card)spx; }
 QScrollArea#setupScroll, QWidget#setupContent { background: %(paper)s; }
-QFrame#dropZone { background: #F7FBF9; border: 1px dashed #9CC9B7; border-radius: %(r_inner)spx; }
+QFrame#dropZone { background: #F7FBF9; border: 1px solid #9CC9B7; border-radius: %(r_inner)spx; }
 QFrame#dropZone[dragging="true"] { background: #DDF1E7; border: 2px solid %(green)s; }
 QLabel#selectedFile { font-size: %(t_body_small)spx; font-weight: 600; }
 QLabel#fileHint { color: %(muted)s; font-size: %(t_hint)spx; }
@@ -34,7 +34,8 @@ QPushButton { background: %(paper)s; border: 1px solid %(line)s; border-radius: 
               padding: 8px 14px; min-height: 20px; font-weight: 600; }
 QPushButton:hover { background: %(mint)s; border-color: #A8C4BD; }
 QPushButton:pressed { background: #DDEEE6; }
-QPushButton#referenceToggle { text-align: right; padding: 4px 8px; color: %(muted)s; }
+/* Qt mirrors button text alignment in RTL layouts. */
+QPushButton#referenceToggle { text-align: left; padding: 4px 8px; color: %(muted)s; }
 QPushButton#referenceToggle:checked { background: %(mint)s; }
 QLabel#sourceStatus { color: %(green_dark)s; font-weight: 600; }
 QTreeWidget#matchResults { background: %(paper)s; border: 1px solid %(line)s;
@@ -93,7 +94,7 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: t
 QLabel#footer, QLabel#chipKey { color: %(muted)s; font-size: %(t_hint)spx; }
 QLabel#chipValue { font-size: %(t_caption)spx; font-weight: 700; }
 QLabel#creatorCredit { color: #80560D; font-family: "Segoe UI Variable Text", "Segoe UI";
-                       font-size: 14px; font-weight: 600; }
+                       font-size: 10px; font-weight: 600; }
 QFrame#libraryDetails { background: %(paper)s; border: 1px solid #C8DCD7; border-radius: 7px; }
 QLabel#libraryDetailsTitle { color: #175343; font-size: 12px; font-weight: 600; }
 QLabel#libraryDetailsSource { color: #496466; font-size: 11px; }

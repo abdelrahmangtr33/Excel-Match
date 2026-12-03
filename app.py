@@ -395,7 +395,7 @@ class App(QWidget):
         footer = QHBoxLayout()
         footer.setSpacing(SPACE["sm"])
         footer.addStretch()
-        credit = QLabel('by Abdo © 2026')
+        credit = QLabel('By Abdo © 2026')
         credit.setObjectName('creatorCredit')
         credit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         footer.addWidget(credit)

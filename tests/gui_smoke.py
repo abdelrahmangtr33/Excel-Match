@@ -35,7 +35,7 @@ class DesktopSafetyTests(unittest.TestCase):
         self.assertEqual(window.windowTitle(), 'Excel Match')
         self.assertFalse(window.windowIcon().isNull())
         self.assertEqual(self.widget('title').text(), 'مطابقة وتعبئة الجداول')
-        self.assertEqual(self.widget('creatorCredit').text(), 'by Abdo © 2026')
+        self.assertEqual(self.widget('creatorCredit').text(), 'By Abdo © 2026')
         self.assertEqual(self.widget('creatorCredit').layoutDirection(), Qt.LayoutDirection.LeftToRight)
         self.assertIs(window.library_tag.parentWidget(), window.library_state.details)
         window.on_done(deepcopy(self.report))
